@@ -31,8 +31,9 @@ conventions = true
 "#;
 
 /// Scans the repository as the starter config would, then writes the config
-/// and returns the report. Nothing is written on any error.
-pub fn run() -> anyhow::Result<String> {
+/// and returns the report. Nothing is written on any error, or with
+/// `dry_run`, which reports what would be created.
+pub fn run(dry_run: bool) -> anyhow::Result<String> {
     let cwd = crate::current_dir()?;
     let boundary = discover::boundary(&cwd);
     let path = boundary.join(config::FILE_NAME);
@@ -63,13 +64,18 @@ pub fn run() -> anyhow::Result<String> {
         .map(|(doc, doc_type, _)| (doc, doc_type))
         .collect();
 
-    atomic::create_new(&path, STARTER.as_bytes()).map_err(|err| match err.kind() {
-        ErrorKind::AlreadyExists => anyhow::anyhow!("`{shown}` already exists; edit it instead"),
-        _ => anyhow::Error::new(err).context(format!("cannot write `{shown}`")),
-    })?;
+    if !dry_run {
+        atomic::create_new(&path, STARTER.as_bytes()).map_err(|err| match err.kind() {
+            ErrorKind::AlreadyExists => {
+                anyhow::anyhow!("`{shown}` already exists; edit it instead")
+            }
+            _ => anyhow::Error::new(err).context(format!("cannot write `{shown}`")),
+        })?;
+    }
 
     let mut out = String::new();
-    let _ = writeln!(out, "Created {shown}");
+    let verb = if dry_run { "Would create" } else { "Created" };
+    let _ = writeln!(out, "{verb} {shown}");
     let _ = writeln!(out, "Found {}", count(run.docs.len(), "Markdown file"));
     if !typed.is_empty() {
         out.push_str("Typed by convention:\n");

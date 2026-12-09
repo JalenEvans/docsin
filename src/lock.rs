@@ -83,9 +83,17 @@ pub fn parse(text: &str, source: &str) -> anyhow::Result<Vec<Entry>> {
     Ok(lock.references)
 }
 
-/// Writes `entries` as the lock in `dir`, sorted by doc, target, symbol and
-/// mode and without duplicates, replacing any existing lock atomically.
-pub fn write(dir: &Path, mut entries: Vec<Entry>) -> anyhow::Result<()> {
+/// Writes `text` (from [`render`]) as the lock in `dir`, replacing any
+/// existing lock atomically.
+pub fn write(dir: &Path, text: &str) -> anyhow::Result<()> {
+    let path = dir.join(FILE_NAME);
+    atomic::write(&path, text.as_bytes())
+        .with_context(|| format!("cannot write `{}`", path.display()))
+}
+
+/// The lock file's content for `entries`, sorted by doc, target, symbol and
+/// mode and without duplicates.
+pub fn render(mut entries: Vec<Entry>) -> anyhow::Result<String> {
     entries.sort();
     entries.dedup();
     let lock = LockFile {
@@ -94,9 +102,7 @@ pub fn write(dir: &Path, mut entries: Vec<Entry>) -> anyhow::Result<()> {
     };
     let mut text = serde_json::to_string_pretty(&lock).context("cannot encode the lock")?;
     text.push('\n');
-    let path = dir.join(FILE_NAME);
-    atomic::write(&path, text.as_bytes())
-        .with_context(|| format!("cannot write `{}`", path.display()))
+    Ok(text)
 }
 
 /// The fingerprint of every symbol `path` names in `index`, or `None` when

@@ -44,10 +44,17 @@ impl Entry {
     }
 }
 
-/// Writes every finding to the baseline in `dir`, replacing any existing one.
-/// Entries are sorted by path, rule and message; duplicates are kept. The file
-/// is replaced atomically via a temporary file in the same directory.
-pub fn write(dir: &Path, findings: &[Finding]) -> anyhow::Result<()> {
+/// Writes `text` (from [`render`]) as the baseline in `dir`, replacing any
+/// existing one atomically via a temporary file in the same directory.
+pub fn write(dir: &Path, text: &str) -> anyhow::Result<()> {
+    let path = dir.join(FILE_NAME);
+    atomic::write(&path, text.as_bytes())
+        .with_context(|| format!("cannot write `{}`", path.display()))
+}
+
+/// The baseline file's content for `findings`: entries sorted by path, rule
+/// and message, duplicates kept.
+pub fn render(findings: &[Finding]) -> anyhow::Result<String> {
     let mut entries: Vec<Entry> = findings.iter().map(Entry::of).collect();
     entries.sort();
     let baseline = Baseline {
@@ -56,9 +63,7 @@ pub fn write(dir: &Path, findings: &[Finding]) -> anyhow::Result<()> {
     };
     let mut text = serde_json::to_string_pretty(&baseline).context("cannot encode the baseline")?;
     text.push('\n');
-    let path = dir.join(FILE_NAME);
-    atomic::write(&path, text.as_bytes())
-        .with_context(|| format!("cannot write `{}`", path.display()))
+    Ok(text)
 }
 
 /// Removes findings matched by the baseline in `dir`, if there is one. Each

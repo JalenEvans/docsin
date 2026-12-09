@@ -3,6 +3,7 @@ mod baseline;
 mod changed;
 mod check;
 mod config;
+mod diff;
 mod discover;
 mod doctor;
 mod format;
@@ -84,6 +85,10 @@ enum Command {
     Baseline {
         #[command(flatten)]
         inputs: Inputs,
+
+        /// Write nothing; print the change to docsin.baseline.json as a diff
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Record the code that docs reference in docsin.lock
     ///
@@ -97,6 +102,10 @@ enum Command {
     Accept {
         #[command(flatten)]
         inputs: Inputs,
+
+        /// Write nothing; print the change to docsin.lock as a diff
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Format Markdown files in place
     ///
@@ -130,6 +139,10 @@ enum Command {
         /// Fill in a placeholder (repeatable); unset ones stay as `{{name}}`
         #[arg(long, value_name = "KEY=VALUE", value_parser = key_value)]
         set: Vec<(String, String)>,
+
+        /// Write nothing; print the new file as a diff
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Write a starter docsin.toml and report what docsin finds
     ///
@@ -138,7 +151,11 @@ enum Command {
     /// explained, then reports the Markdown files found, the files typed by
     /// convention, the number of findings, and what to do next. An existing
     /// docsin.toml is never replaced.
-    Init,
+    Init {
+        /// Write nothing; print the report as it would be
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Summarize the docs: files, types, findings, baseline and code references
     ///
     /// Runs the same checks as `check` (including staleness and the baseline)
@@ -274,60 +291,67 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
                 EXIT_FINDINGS
             })
         }
-        Command::Baseline { inputs } => {
+        Command::Baseline { inputs, dry_run } => {
             let run = find(&inputs, true, None)?;
-            baseline::write(&run.boundary, &run.findings)?;
+            let text = baseline::render(&run.findings)?;
+            if dry_run {
+                let path = run.boundary.join(baseline::FILE_NAME);
+                print(&diff::against_file(&current_dir()?, &path, &text)?)?;
+            } else {
+                baseline::write(&run.boundary, &text)?;
+            }
             Ok(EXIT_CLEAN)
         }
-        Command::Accept { inputs } => {
-            accept(&inputs)?;
+        Command::Accept { inputs, dry_run } => {
+            let (boundary, text) = accept(&inputs)?;
+            if dry_run {
+                let path = boundary.join(lock::FILE_NAME);
+                print(&diff::against_file(&current_dir()?, &path, &text)?)?;
+            } else {
+                lock::write(&boundary, &text)?;
+            }
             Ok(EXIT_CLEAN)
         }
         Command::Fmt { inputs, check } => format_files(&inputs, check),
         Command::Status { inputs, format } => {
-            let report = status::run(&inputs, format == StatusFormat::Json)?;
-            let mut stdout = std::io::stdout().lock();
-            stdout
-                .write_all(report.as_bytes())
-                .and_then(|()| stdout.flush())
-                .context("cannot write output")?;
+            print(&status::run(&inputs, format == StatusFormat::Json)?)?;
             Ok(EXIT_CLEAN)
         }
         Command::Doctor { format } => {
             let checks = doctor::run(&current_dir()?);
-            let report = match format {
+            print(&match format {
                 StatusFormat::Human => doctor::human(&checks),
                 StatusFormat::Json => doctor::json(&checks),
-            };
-            let mut stdout = std::io::stdout().lock();
-            stdout
-                .write_all(report.as_bytes())
-                .and_then(|()| stdout.flush())
-                .context("cannot write output")?;
+            })?;
             Ok(if doctor::failed(&checks) {
                 EXIT_FINDINGS
             } else {
                 EXIT_CLEAN
             })
         }
-        Command::Init => {
-            let report = init::run()?;
-            let mut stdout = std::io::stdout().lock();
-            stdout
-                .write_all(report.as_bytes())
-                .and_then(|()| stdout.flush())
-                .context("cannot write output")?;
+        Command::Init { dry_run } => {
+            print(&init::run(dry_run)?)?;
             Ok(EXIT_CLEAN)
         }
         Command::New {
             doc_type,
             path,
             set,
+            dry_run,
         } => {
-            new_doc(&doc_type, &path, set)?;
+            new_doc(&doc_type, &path, set, dry_run)?;
             Ok(EXIT_CLEAN)
         }
     }
+}
+
+/// Writes `text` to stdout.
+fn print(text: &str) -> anyhow::Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+        .context("cannot write output")
 }
 
 /// The outcome of checking the selected docs.
@@ -422,10 +446,11 @@ fn find(inputs: &Inputs, staleness: bool, changed: Option<&str>) -> anyhow::Resu
     })
 }
 
-/// Rewrites docsin.lock: the selected docs' entries are replaced by their
-/// current resolvable code references; other docs' entries are kept. With no
-/// PATHS, entries for docs that no longer exist are dropped too.
-fn accept(inputs: &Inputs) -> anyhow::Result<()> {
+/// The new content of docsin.lock, and the boundary it belongs in: the
+/// selected docs' entries are replaced by their current resolvable code
+/// references; other docs' entries are kept. With no PATHS, entries for docs
+/// that no longer exist are dropped too. Writes nothing.
+fn accept(inputs: &Inputs) -> anyhow::Result<(PathBuf, String)> {
     let run = find(inputs, false, None)?;
     let existing = lock::load(&run.boundary)?.unwrap_or_default();
     let prune_missing = inputs.paths.is_empty();
@@ -435,7 +460,7 @@ fn accept(inputs: &Inputs) -> anyhow::Result<()> {
         .filter(|entry| !prune_missing || run.boundary.join(&entry.doc).is_file())
         .collect();
     entries.extend(run.references);
-    lock::write(&run.boundary, entries)
+    Ok((run.boundary, lock::render(entries)?))
 }
 
 /// Formats the files `inputs` select. Every file is read and formatted before
@@ -503,23 +528,39 @@ fn current_dir() -> anyhow::Result<PathBuf> {
 }
 
 /// Writes a new doc at `path` from the template for `doc_type`, refusing to
-/// replace an existing file.
-fn new_doc(doc_type: &str, path: &Path, set: Vec<(String, String)>) -> anyhow::Result<()> {
-    let boundary = discover::boundary(&current_dir()?);
+/// replace an existing file. With `dry_run`, prints the new file as a diff
+/// and writes nothing (no directories either).
+fn new_doc(
+    doc_type: &str,
+    path: &Path,
+    set: Vec<(String, String)>,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let cwd = current_dir()?;
+    let boundary = discover::boundary(&cwd);
     let templates = Templates::load(&boundary)?;
     let template = templates
         .get(doc_type)
         .ok_or_else(|| anyhow!("no template for type `{doc_type}`"))?;
     let content = template.render(&set.into_iter().collect());
+    let exists = || {
+        anyhow!(
+            "`{}` already exists; docsin new never replaces files",
+            path.display()
+        )
+    };
+    if dry_run {
+        if fs::symlink_metadata(path).is_ok() {
+            return Err(exists());
+        }
+        return print(&diff::against_file(&cwd, path, &content)?);
+    }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create `{}`", parent.display()))?;
     }
     atomic::create_new(path, content.as_bytes()).map_err(|err| match err.kind() {
-        std::io::ErrorKind::AlreadyExists => anyhow!(
-            "`{}` already exists; docsin new never replaces files",
-            path.display()
-        ),
+        std::io::ErrorKind::AlreadyExists => exists(),
         _ => anyhow::Error::new(err).context(format!("cannot create `{}`", path.display())),
     })
 }
