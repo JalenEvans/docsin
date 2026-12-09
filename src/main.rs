@@ -1,4 +1,5 @@
 mod check;
+mod config;
 mod discover;
 mod markdown;
 mod paths;
@@ -35,6 +36,22 @@ enum Command {
         /// Files or directories to check [default: the current directory,
         /// unless it is itself ignored]
         paths: Vec<PathBuf>,
+
+        /// Skip paths below the current directory that match a
+        /// .gitignore-syntax pattern relative to it (repeatable; see also
+        /// `exclude` in docsin.toml)
+        ///
+        /// Patterns use .gitignore syntax, are matched relative to the current
+        /// directory, and only apply below it: `check ../other --exclude
+        /// drafts/` excludes nothing under ../other. An excluded directory
+        /// skips everything inside it. Paths passed explicitly are always
+        /// checked.
+        ///
+        /// A `docsin.toml` at the repository root (or the current directory
+        /// outside a repository) can also list patterns, matched relative to
+        /// that file, as `exclude = ["pattern", ...]`; both lists apply.
+        #[arg(long, value_name = "PATTERN")]
+        exclude: Vec<String>,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = Format::Human)]
@@ -76,12 +93,16 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
-        Command::Check { paths, format } => {
+        Command::Check {
+            paths,
+            exclude,
+            format,
+        } => {
             // Canonical so absolute inputs (also canonicalized) compare equal.
             let cwd = std::env::current_dir()
                 .and_then(std::fs::canonicalize)
                 .context("cannot read the working directory")?;
-            let files = discover::markdown_files(&cwd, &paths)?;
+            let files = discover::markdown_files(&cwd, &paths, &exclude)?;
             let mut checker = Checker::new(cwd);
             let mut findings = Vec::new();
             for (shown, path) in &files {

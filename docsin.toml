@@ -1,0 +1,2 @@
+# Fixtures contain intentionally broken links for docsin's own tests.
+exclude = ["tests/fixtures/"]
