@@ -1,5 +1,6 @@
 mod atomic;
 mod baseline;
+mod changed;
 mod check;
 mod config;
 mod discover;
@@ -14,7 +15,7 @@ mod slug;
 mod structure;
 mod templates;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,16 @@ enum Command {
         /// Report every finding, ignoring docsin.baseline.json
         #[arg(long)]
         no_baseline: bool,
+
+        /// Only check docs affected by changes since the merge base of REF
+        /// and HEAD
+        ///
+        /// A doc is checked when it changed (committed, staged, unstaged or
+        /// untracked) or links to a file that changed, including deleted and
+        /// renamed files. Needs a git repository; in a shallow clone, fetch
+        /// enough history for the merge base.
+        #[arg(long, value_name = "REF")]
+        changed: Option<String>,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = Format::Human)]
@@ -187,13 +198,14 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
         Command::Check {
             inputs,
             no_baseline,
+            changed,
             format,
         } => {
             let Run {
                 boundary,
                 mut findings,
                 ..
-            } = find(&inputs, true)?;
+            } = find(&inputs, true, changed.as_deref())?;
             if !no_baseline {
                 findings = baseline::suppress(&boundary, findings)?;
             }
@@ -218,7 +230,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             })
         }
         Command::Baseline { inputs } => {
-            let run = find(&inputs, true)?;
+            let run = find(&inputs, true, None)?;
             baseline::write(&run.boundary, &run.findings)?;
             Ok(EXIT_CLEAN)
         }
@@ -250,8 +262,10 @@ struct Run {
 }
 
 /// Discovers and checks the files `inputs` select. With `staleness`, code
-/// references are also checked against docsin.lock if it exists.
-fn find(inputs: &Inputs, staleness: bool) -> anyhow::Result<Run> {
+/// references are also checked against docsin.lock if it exists. With
+/// `changed`, only docs affected by changes since that git ref's merge base
+/// are checked.
+fn find(inputs: &Inputs, staleness: bool, changed: Option<&str>) -> anyhow::Result<Run> {
     let cwd = current_dir()?;
     let boundary = discover::boundary(&cwd);
     let templates = Templates::load(&boundary)?;
@@ -260,12 +274,29 @@ fn find(inputs: &Inputs, staleness: bool) -> anyhow::Result<Run> {
     } else {
         None
     };
-    let files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
-    let docs = files
-        .values()
-        .map(|path| paths::display(&paths::normalize(&boundary, &cwd.join(path))))
-        .collect();
-    let mut checker = Checker::new(cwd, boundary.clone(), templates, lock);
+    let mut files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
+    let doc_path = |path: &Path| paths::display(&paths::normalize(&boundary, &cwd.join(path)));
+    let mut checker = Checker::new(cwd.clone(), boundary.clone(), templates, lock);
+    let changed = match changed {
+        Some(reference) => Some(changed::files(&boundary, reference)?),
+        None => None,
+    };
+    // A change to docsin's configuration can affect any doc: check them all.
+    if let Some(changed) = changed.filter(|set| !changed::affects_every_doc(set)) {
+        let mut affected = BTreeMap::new();
+        for (shown, path) in files {
+            let selected = changed.contains(&doc_path(&path))
+                || checker
+                    .link_targets(&path)?
+                    .iter()
+                    .any(|target| changed.contains(target));
+            if selected {
+                affected.insert(shown, path);
+            }
+        }
+        files = affected;
+    }
+    let docs = files.values().map(|path| doc_path(path)).collect();
     let mut findings = Vec::new();
     for (shown, path) in &files {
         findings.extend(checker.check_file(shown, path)?);
@@ -298,7 +329,7 @@ fn find(inputs: &Inputs, staleness: bool) -> anyhow::Result<Run> {
 /// current resolvable code references; other docs' entries are kept. With no
 /// PATHS, entries for docs that no longer exist are dropped too.
 fn accept(inputs: &Inputs) -> anyhow::Result<()> {
-    let run = find(inputs, false)?;
+    let run = find(inputs, false, None)?;
     let existing = lock::load(&run.boundary)?.unwrap_or_default();
     let prune_missing = inputs.paths.is_empty();
     let mut entries: Vec<lock::Entry> = existing

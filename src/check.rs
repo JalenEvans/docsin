@@ -88,6 +88,15 @@ pub struct Checker {
 
 type LockKey = (String, String, String, Mode);
 
+/// Where a followed link points, with its fragment if any.
+enum LinkTarget<'d> {
+    /// Another file (normalized, relative to the working directory), which
+    /// may not exist.
+    File(PathBuf, Option<&'d str>),
+    /// The linking doc itself (`#fragment`).
+    SameFile(Option<&'d str>),
+}
+
 impl Checker {
     /// `lock` holds the accepted references when staleness is checked.
     pub fn new(
@@ -168,14 +177,26 @@ impl Checker {
         paths::display(&paths::normalize(&self.boundary, &self.cwd.join(path)))
     }
 
-    fn check_link(
-        &mut self,
-        file: &Path,
-        link: &Link,
-    ) -> anyhow::Result<Option<(&'static str, Message)>> {
-        let dest = link.dest.as_str();
+    /// The files the relative links in the doc at `path` point to, relative
+    /// to the boundary, whether or not they exist. Links within the doc
+    /// itself are left out.
+    pub fn link_targets(&self, path: &Path) -> anyhow::Result<Vec<String>> {
+        let (source, _) = read(path)?;
+        Ok(markdown::parse(&source)
+            .links
+            .iter()
+            .filter_map(|link| match self.split_link(path, &link.dest)? {
+                LinkTarget::File(target, _) => Some(self.boundary_display(&target)),
+                LinkTarget::SameFile(_) => None,
+            })
+            .collect())
+    }
+
+    /// Where a link from `file` to `dest` points, or `None` for links this
+    /// tool does not follow (URI schemes, `//host` and empty destinations).
+    fn split_link<'d>(&self, file: &Path, dest: &'d str) -> Option<LinkTarget<'d>> {
         if dest.is_empty() || dest.starts_with("//") || has_scheme(dest) {
-            return Ok(None);
+            return None;
         }
         let (before_fragment, fragment) = match dest.split_once('#') {
             Some((before, fragment)) => (before, Some(fragment)),
@@ -184,23 +205,38 @@ impl Checker {
         let path_part = before_fragment
             .split_once('?')
             .map_or(before_fragment, |(path, _)| path);
+        if path_part.is_empty() {
+            return Some(LinkTarget::SameFile(fragment));
+        }
+        let decoded = percent_decode_str(path_part).decode_utf8_lossy();
+        let joined = match decoded.strip_prefix('/') {
+            Some(from_root) => PathBuf::from(from_root),
+            None => file.parent().unwrap_or(Path::new("")).join(&*decoded),
+        };
+        Some(LinkTarget::File(
+            paths::normalize(&self.cwd, &joined),
+            fragment,
+        ))
+    }
 
-        let target = if path_part.is_empty() {
-            file.to_path_buf()
-        } else {
-            let decoded = percent_decode_str(path_part).decode_utf8_lossy();
-            let joined = match decoded.strip_prefix('/') {
-                Some(from_root) => PathBuf::from(from_root),
-                None => file.parent().unwrap_or(Path::new("")).join(&*decoded),
-            };
-            let target = paths::normalize(&self.cwd, &joined);
-            if !self.exists(&target) {
-                return Ok(Some((
-                    "missing-target",
-                    Message::default().text(format!("link target `{dest}` does not exist")),
-                )));
+    fn check_link(
+        &mut self,
+        file: &Path,
+        link: &Link,
+    ) -> anyhow::Result<Option<(&'static str, Message)>> {
+        let dest = link.dest.as_str();
+        let (target, fragment) = match self.split_link(file, dest) {
+            None => return Ok(None),
+            Some(LinkTarget::SameFile(fragment)) => (file.to_path_buf(), fragment),
+            Some(LinkTarget::File(target, fragment)) => {
+                if !self.exists(&target) {
+                    return Ok(Some((
+                        "missing-target",
+                        Message::default().text(format!("link target `{dest}` does not exist")),
+                    )));
+                }
+                (target, fragment)
             }
-            target
         };
 
         let Some(fragment) = fragment.filter(|f| !f.is_empty()) else {

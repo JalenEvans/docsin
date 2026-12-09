@@ -27,7 +27,7 @@ const BUILTINS: [&str; 6] = [
 ];
 
 /// Where project templates live, relative to the boundary.
-const PROJECT_DIR: &str = ".docsin/templates";
+pub const PROJECT_DIR: &str = ".docsin/templates";
 
 pub struct Section {
     pub level: usize,
