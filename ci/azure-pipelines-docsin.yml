@@ -8,9 +8,10 @@
 #         version: v0.1.0
 #
 # Requires `cargo` and `git` on the agent (present on Microsoft-hosted images) and
-# a C compiler (tree-sitter). Until docsin is published to crates.io this builds
-# from git. `version` is required: an exact tag, branch, or full commit SHA (a
-# tag or SHA is recommended for reproducible runs). Unresolvable refs fail the step.
+# a C compiler (tree-sitter). This template builds docsin from source at the
+# requested git ref. `version` is required: an exact tag, branch, or full commit
+# SHA (a tag or SHA is recommended for reproducible runs). Unresolvable refs fail
+# the step.
 
 parameters:
   - name: args
@@ -22,7 +23,7 @@ parameters:
 steps:
   - bash: |
       set -euo pipefail
-      repo=https://github.com/JalenEvans/docsin
+      repo=https://github.com/m3w-dev/docsin
       ref="$DOCSIN_REF"
       sha=""
       # Exact ref match only; never fall back to HEAD.
@@ -55,7 +56,7 @@ steps:
       cacheHitVar: DOCSIN_CACHE_HIT
 
   - bash: |
-      cargo install --locked --git https://github.com/JalenEvans/docsin \
+      cargo install --locked --git https://github.com/m3w-dev/docsin \
         --rev "$DOCSIN_SHA" --root "$DOCSIN_ROOT" docsin
     displayName: Install docsin
     condition: and(succeeded(), ne(variables.DOCSIN_CACHE_HIT, 'true'))

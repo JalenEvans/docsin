@@ -168,7 +168,7 @@ fn driver(rules: Value) -> Value {
     json!({
         "name": "docsin",
         "version": env!("CARGO_PKG_VERSION"),
-        "informationUri": "https://github.com/JalenEvans/docsin",
+        "informationUri": "https://github.com/m3w-dev/docsin",
         "rules": rules,
     })
 }

@@ -4,12 +4,11 @@ branding:
   icon: check-circle
   color: blue
 
-# NOTE: until docsin is published to crates.io this action builds from source
-# (no prebuilt binary). Once published, switch to `cargo install docsin` or a
-# release binary to avoid the compile step.
+# NOTE: this action builds docsin from source (no prebuilt binary). By default
+# it builds the pinned action ref; the `version` input overrides it.
 #
 # By default it builds exactly the checkout of this action that the workflow
-# pinned (`uses: JalenEvans/docsin@<ref>`), i.e. `$GITHUB_ACTION_PATH`. That
+# pinned (`uses: m3w-dev/docsin@<ref>`), i.e. `$GITHUB_ACTION_PATH`. That
 # avoids `github.action_ref`, which is unreliable inside composite run steps
 # (https://github.com/actions/runner/issues/2473).
 
@@ -34,7 +33,7 @@ runs:
         DOCSIN_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
-        repo=https://github.com/JalenEvans/docsin
+        repo=https://github.com/m3w-dev/docsin
 
         if [[ -z "$DOCSIN_VERSION" ]]; then
           # Default: build the pinned action checkout; key on its content.
@@ -98,7 +97,7 @@ runs:
         if [[ "$DOCSIN_MODE" == path ]]; then
           cargo install --locked --path "$GITHUB_ACTION_PATH" --root "$DOCSIN_ROOT"
         else
-          cargo install --locked --git https://github.com/JalenEvans/docsin \
+          cargo install --locked --git https://github.com/m3w-dev/docsin \
             --rev "$DOCSIN_SHA" --root "$DOCSIN_ROOT" docsin
         fi
 

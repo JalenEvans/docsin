@@ -16,7 +16,7 @@ from git, and the pre-commit hooks build it as a Rust hook.
 
 1. Pick the integration for your platform.
 
-   **GitHub Actions:** use `JalenEvans/docsin@<ref>`. The optional `args` input
+   **GitHub Actions:** use `m3w-dev/docsin@<ref>`. The optional `args` input
    defaults to `check --format github` and is split on whitespace. The optional
    `version` input is a tag, branch or full commit SHA, and defaults to `<ref>`.
 
@@ -24,7 +24,7 @@ from git, and the pre-commit hooks build it as a Rust hook.
    - uses: actions/checkout@v7
      with:
        fetch-depth: 0
-   - uses: JalenEvans/docsin@v0.2.0
+   - uses: m3w-dev/docsin@v0.2.0
      with:
        args: check --changed origin/main --format github
    ```

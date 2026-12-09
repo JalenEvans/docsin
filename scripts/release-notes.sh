@@ -13,7 +13,7 @@ version="${1#v}"
 tag="v${version}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 changelog="${root}/CHANGELOG.md"
-base="https://github.com/JalenEvans/docsin/releases/download/${tag}"
+base="https://github.com/m3w-dev/docsin/releases/download/${tag}"
 
 if [[ ! -f "$changelog" ]]; then
   echo "error: ${changelog} not found" >&2
@@ -89,7 +89,7 @@ cargo install docsin --locked --version ${version}
 ### GitHub Action
 
 \`\`\`yaml
-- uses: JalenEvans/docsin@${tag}
+- uses: m3w-dev/docsin@${tag}
 \`\`\`
 
 ## Changes

@@ -145,7 +145,7 @@ pub fn sarif(findings: &[Finding]) -> String {
                 driver: SarifDriver {
                     name: "docsin",
                     version: env!("CARGO_PKG_VERSION"),
-                    information_uri: "https://github.com/JalenEvans/docsin",
+                    information_uri: "https://github.com/m3w-dev/docsin",
                     rules,
                 },
             },

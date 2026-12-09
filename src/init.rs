@@ -11,7 +11,7 @@ use crate::types::Source;
 use crate::{Inputs, atomic, baseline, config, discover, find, paths};
 
 /// The starter config: every setting at its default, each explained.
-const STARTER: &str = r#"# docsin configuration. See https://github.com/JalenEvans/docsin#configuration
+const STARTER: &str = r#"# docsin configuration. See https://github.com/m3w-dev/docsin#configuration
 
 # Paths docsin skips, in .gitignore syntax, relative to this file.
 # For example: exclude = ["vendor/", "docs/drafts/"]
@@ -114,7 +114,7 @@ pub fn run(dry_run: bool) -> anyhow::Result<String> {
             count(references.len(), "code reference")
         );
     }
-    out.push_str("  Run it in CI: https://github.com/JalenEvans/docsin#using-docsin-in-ci\n");
+    out.push_str("  Run it in CI: https://github.com/m3w-dev/docsin#using-docsin-in-ci\n");
     Ok(out)
 }
 

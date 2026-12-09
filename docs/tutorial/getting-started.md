@@ -31,7 +31,7 @@ findings you are not fixing yet, and a CI job that keeps the docs honest.
    Next steps:
      docsin check      # see the findings
      docsin baseline   # accept the current findings, then fix them over time
-     Run it in CI: https://github.com/JalenEvans/docsin#using-docsin-in-ci
+     Run it in CI: https://github.com/m3w-dev/docsin#using-docsin-in-ci
    ```
 
    Your numbers will differ. Use `docsin init --dry-run` to see the report
@@ -68,7 +68,7 @@ findings you are not fixing yet, and a CI job that keeps the docs honest.
    - uses: actions/checkout@v7
      with:
        fetch-depth: 0
-   - uses: JalenEvans/docsin@v0.2.0
+   - uses: m3w-dev/docsin@v0.2.0
      with:
        args: check --changed origin/main --format github
    ```

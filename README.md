@@ -20,7 +20,7 @@ Its doc types are inspired by [Diátaxis](https://diataxis.fr/).
 Linux, macOS and Windows are supported.
 
 - **Prebuilt binaries:** download the archive for your platform from
-  [GitHub Releases](https://github.com/JalenEvans/docsin/releases) and verify
+  [GitHub Releases](https://github.com/m3w-dev/docsin/releases) and verify
   it against the SHA256 checksums file attached to the same release.
 - **From crates.io** (needs Rust 1.94 or newer and a C compiler):
 
@@ -31,7 +31,7 @@ Linux, macOS and Windows are supported.
 - **From git**, for the latest source:
 
   ```sh
-  cargo install --git https://github.com/JalenEvans/docsin --locked
+  cargo install --git https://github.com/m3w-dev/docsin --locked
   ```
 
 ## Usage
@@ -48,7 +48,7 @@ In GitHub Actions, check only what a pull request affects:
 - uses: actions/checkout@v7
   with:
     fetch-depth: 0
-- uses: JalenEvans/docsin@v0.2.0
+- uses: m3w-dev/docsin@v0.2.0
   with:
     args: check --changed origin/main --format github
 ```

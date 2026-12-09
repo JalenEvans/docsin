@@ -58,6 +58,6 @@ First release.
 - CI integrations: a GitHub Action, an Azure Pipelines step template and
   pre-commit hooks.
 
-[Unreleased]: https://github.com/JalenEvans/docsin/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/JalenEvans/docsin/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/JalenEvans/docsin/releases/tag/v0.1.0
+[Unreleased]: https://github.com/m3w-dev/docsin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/m3w-dev/docsin/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/m3w-dev/docsin/releases/tag/v0.1.0
