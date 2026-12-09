@@ -24,6 +24,9 @@ fn docsin(cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
 /// A real git repository in a temp dir, with `main` as the base branch.
 struct Repo {
     dir: TempDir,
+    /// Holds an empty git config, kept outside the repository so it is never
+    /// an untracked file. `/dev/null` does not exist on Windows.
+    config_dir: TempDir,
 }
 
 impl Repo {
@@ -31,7 +34,9 @@ impl Repo {
     fn new() -> Option<Self> {
         let repo = Self {
             dir: tempfile::tempdir().unwrap(),
+            config_dir: tempfile::tempdir().unwrap(),
         };
+        fs::write(repo.empty_config(), "").unwrap();
         if repo.try_git(&["init", "--quiet"]).is_none() {
             eprintln!("skipped: git is not available");
             return None;
@@ -40,7 +45,7 @@ impl Repo {
         repo.git(&["config", "user.name", "Test"]);
         repo.git(&["config", "user.email", "test@example.com"]);
         repo.git(&["config", "commit.gpgsign", "false"]);
-        repo.git(&["config", "core.excludesFile", "/dev/null"]);
+        repo.git(&["config", "core.excludesFile", &repo.empty_config_arg()]);
         Some(repo)
     }
 
@@ -48,11 +53,20 @@ impl Repo {
         self.dir.path()
     }
 
+    fn empty_config(&self) -> PathBuf {
+        self.config_dir.path().join("empty")
+    }
+
+    /// The empty file as a git config value: git wants `/` separators.
+    fn empty_config_arg(&self) -> String {
+        self.empty_config().to_str().unwrap().replace('\\', "/")
+    }
+
     fn try_git(&self, args: &[&str]) -> Option<String> {
         let out = Git::new("git")
             .args(args)
             .current_dir(self.path())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", self.empty_config())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .ok()?;
@@ -66,7 +80,7 @@ impl Repo {
         let out = Git::new("git")
             .args(args)
             .current_dir(self.path())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", self.empty_config())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .expect("failed to run git");

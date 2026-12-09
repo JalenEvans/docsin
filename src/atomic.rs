@@ -23,11 +23,27 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
         .and_then(|()| file.sync_all())
         .and_then(|()| keep_permissions(path, &temp));
     drop(file);
-    let result = result.and_then(|()| fs::rename(&temp, path));
+    let result = result.and_then(|()| rename(&temp, path));
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Renames `from` over `to`. On Windows, replacing a file that another
+/// process (an editor, indexer or virus scanner) briefly holds open fails
+/// with "access denied", so that error is retried a few times.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for attempt in 1..=5 {
+        match fs::rename(from, to) {
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(20 * attempt));
+            }
+            result => return result,
+        }
+    }
+    fs::rename(from, to)
 }
 
 /// Gives `temp` the permissions of `path`, if `path` exists.

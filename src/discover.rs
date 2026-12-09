@@ -57,8 +57,9 @@ pub fn markdown_files(
 }
 
 /// Resolves symlinks in the directories leading to an absolute input, so it
-/// can be expressed relative to the canonical working directory. Relative
-/// inputs are already relative to it and are kept as written.
+/// can be expressed relative to the canonical working directory (simplified
+/// the same way on Windows). Relative inputs are already relative to it and
+/// are kept as written.
 fn resolve(input: &Path) -> anyhow::Result<PathBuf> {
     if !input.is_absolute() {
         return Ok(input.to_path_buf());
@@ -67,7 +68,9 @@ fn resolve(input: &Path) -> anyhow::Result<PathBuf> {
         (Some(parent), Some(name)) => fs::canonicalize(parent).map(|dir| dir.join(name)),
         _ => fs::canonicalize(input),
     };
-    resolved.with_context(|| format!("cannot access `{}`", input.display()))
+    resolved
+        .map(paths::simplify)
+        .with_context(|| format!("cannot access `{}`", input.display()))
 }
 
 /// The ignore sources for a run: the `.gitignore` files from the boundary

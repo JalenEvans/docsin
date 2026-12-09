@@ -578,6 +578,17 @@ fn new_writes_the_builtin_template_with_markers_stripped() {
     );
 }
 
+/// Built-in templates are embedded with LF endings, whatever the checkout's
+/// line-ending settings were.
+#[test]
+fn builtin_templates_are_written_with_lf_endings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = docsin(dir.path(), &["new", "how-to", "x.md"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    let bytes = fs::read(dir.path().join("x.md")).unwrap();
+    assert!(!bytes.contains(&b'\r'), "CR found in {bytes:?}");
+}
+
 #[test]
 fn new_substitutes_set_values_and_keeps_unset_placeholders() {
     let dir = tempfile::tempdir().unwrap();

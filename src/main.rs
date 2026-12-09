@@ -353,7 +353,9 @@ fn format_files(inputs: &Inputs, check: bool) -> anyhow::Result<u8> {
     let mut changed = Vec::new();
     for (shown, path) in &files {
         let absolute = paths::lexical(&cwd.join(path));
-        let relative = paths::normalize(&boundary, &absolute);
+        // rumdl matches per-file globs such as `docs/*.md` against this, so
+        // it uses `/` separators on every platform.
+        let relative = PathBuf::from(paths::display(&paths::normalize(&boundary, &absolute)));
         let path = paths::fs_path(path);
         let bytes = fs::read(path).with_context(|| format!("cannot read `{shown}`"))?;
         let source =
@@ -394,10 +396,11 @@ fn format_files(inputs: &Inputs, check: bool) -> anyhow::Result<u8> {
 }
 
 /// The working directory, canonical so absolute inputs (also canonicalized)
-/// compare equal.
+/// compare equal, and without a Windows verbatim (`\\?\`) prefix.
 fn current_dir() -> anyhow::Result<PathBuf> {
     std::env::current_dir()
         .and_then(std::fs::canonicalize)
+        .map(paths::simplify)
         .context("cannot read the working directory")
 }
 

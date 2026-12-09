@@ -95,6 +95,8 @@ enum LinkTarget<'d> {
     File(PathBuf, Option<&'d str>),
     /// The linking doc itself (`#fragment`).
     SameFile(Option<&'d str>),
+    /// A path that cannot name a file, such as one containing `\`.
+    Nowhere,
 }
 
 impl Checker {
@@ -187,7 +189,7 @@ impl Checker {
             .iter()
             .filter_map(|link| match self.split_link(path, &link.dest)? {
                 LinkTarget::File(target, _) => Some(self.boundary_display(&target)),
-                LinkTarget::SameFile(_) => None,
+                LinkTarget::SameFile(_) | LinkTarget::Nowhere => None,
             })
             .collect())
     }
@@ -209,6 +211,12 @@ impl Checker {
             return Some(LinkTarget::SameFile(fragment));
         }
         let decoded = percent_decode_str(path_part).decode_utf8_lossy();
+        // Link paths use `/`. A `\` is a literal character, which no file
+        // name can contain on Windows, where it would otherwise be read as a
+        // separator; such a link resolves nowhere on any platform.
+        if decoded.contains('\\') {
+            return Some(LinkTarget::Nowhere);
+        }
         let joined = match decoded.strip_prefix('/') {
             Some(from_root) => PathBuf::from(from_root),
             None => file.parent().unwrap_or(Path::new("")).join(&*decoded),
@@ -228,14 +236,12 @@ impl Checker {
         let (target, fragment) = match self.split_link(file, dest) {
             None => return Ok(None),
             Some(LinkTarget::SameFile(fragment)) => (file.to_path_buf(), fragment),
-            Some(LinkTarget::File(target, fragment)) => {
-                if !self.exists(&target) {
-                    return Ok(Some((
-                        "missing-target",
-                        Message::default().text(format!("link target `{dest}` does not exist")),
-                    )));
-                }
-                (target, fragment)
+            Some(LinkTarget::File(target, fragment)) if self.exists(&target) => (target, fragment),
+            Some(LinkTarget::File(..) | LinkTarget::Nowhere) => {
+                return Ok(Some((
+                    "missing-target",
+                    Message::default().text(format!("link target `{dest}` does not exist")),
+                )));
             }
         };
 

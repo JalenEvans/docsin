@@ -55,7 +55,10 @@ impl Templates {
     pub fn load(boundary: &Path) -> anyhow::Result<Self> {
         let mut templates = BTreeMap::new();
         for source in BUILTINS {
-            let (doc_type, template) = parse(source).context("invalid built-in template")?;
+            // A Windows checkout may have given the embedded files CRLF line
+            // endings; `docsin new` should write the same text everywhere.
+            let source = source.replace("\r\n", "\n");
+            let (doc_type, template) = parse(&source).context("invalid built-in template")?;
             templates.insert(doc_type, template);
         }
         let dir = boundary.join(PROJECT_DIR);

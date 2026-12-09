@@ -340,6 +340,23 @@ fn per_file_flavor_changes_formatting_only_for_matching_files() {
     assert_eq!(read(dir.path(), "b.md"), "# T\n\n- a\n  - b\n");
 }
 
+/// Patterns are matched against `/`-separated paths relative to the root, on
+/// every OS.
+#[test]
+fn per_file_ignores_match_nested_globs() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        ".rumdl.toml",
+        "[per-file-ignores]\n\"docs/*.md\" = [\"MD018\"]\n",
+    );
+    write(dir.path(), "docs/a.md", BAD);
+    write(dir.path(), "other.md", BAD);
+    assert_fmt_ok(dir.path(), &[]);
+    assert_eq!(read(dir.path(), "docs/a.md"), BAD);
+    assert_eq!(read(dir.path(), "other.md"), GOOD);
+}
+
 #[test]
 fn unknown_config_keys_warn_on_stderr_without_failing() {
     let dir = tempfile::tempdir().unwrap();

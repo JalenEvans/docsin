@@ -35,8 +35,8 @@ struct FlavorRules {
 
 /// Where a document is, for rumdl.
 pub struct DocumentPath<'a> {
-    /// Relative to the boundary (rumdl's project root), for matching
-    /// per-file settings such as `per-file-ignores`.
+    /// Relative to the boundary (rumdl's project root) with `/` separators,
+    /// for matching per-file settings such as `per-file-ignores`.
     pub relative: &'a Path,
     /// Absolute, for rules that read the filesystem.
     pub absolute: &'a Path,

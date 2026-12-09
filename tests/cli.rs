@@ -409,17 +409,24 @@ fn global_git_excludes_are_not_applied() {
     let home = tempdir();
     write(home.path(), "global-ignore", "*.md\n");
     write(home.path(), "git/ignore", "*.md\n");
-    let excludes = home.path().join("global-ignore");
+    // git config treats `\` as an escape, so the path is written with `/`.
+    let excludes = home
+        .path()
+        .join("global-ignore")
+        .to_str()
+        .unwrap()
+        .replace('\\', "/");
     write(
         home.path(),
         ".gitconfig",
-        format!("[core]\n\texcludesFile = {}\n", excludes.display()),
+        format!("[core]\n\texcludesFile = {excludes}\n"),
     );
     let dir = tempdir();
     write(dir.path(), "a.md", "[x](gone)\n");
 
     let (code, stdout, stderr) = run(docsin(dir.path())
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .env("XDG_CONFIG_HOME", home.path()));
     assert_eq!(
         stdout,
@@ -475,6 +482,19 @@ fn unreadable_file_is_a_tool_error() {
         return;
     }
     assert_tool_error(dir.path(), &[]);
+}
+
+/// A backslash is not a path separator in a Markdown link, on any OS.
+#[test]
+fn backslash_in_a_link_target_is_not_a_path_separator() {
+    let dir = tempdir();
+    write(dir.path(), "sub/file.md", "text\n");
+    write(dir.path(), "a.md", "[x](sub\\file.md)\n");
+    assert_findings(
+        dir.path(),
+        &["a.md"],
+        &[target("a.md", 1, 1, "sub\\file.md")],
+    );
 }
 
 // --- ignore rule boundaries ---
