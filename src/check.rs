@@ -147,11 +147,17 @@ impl Checker {
     }
 }
 
+/// Reads a Markdown file, dropping a leading byte order mark so it neither
+/// hides a first-line heading nor shifts first-line columns.
 fn read(path: &Path) -> anyhow::Result<String> {
     let bytes = fs::read(paths::fs_path(path))
         .with_context(|| format!("cannot read `{}`", paths::display(path)))?;
-    String::from_utf8(bytes)
-        .with_context(|| format!("`{}` is not valid UTF-8", paths::display(path)))
+    let source = String::from_utf8(bytes)
+        .with_context(|| format!("`{}` is not valid UTF-8", paths::display(path)))?;
+    Ok(match source.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => source,
+    })
 }
 
 /// Returns true when `dest` starts with a URI scheme such as `https:`.

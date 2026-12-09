@@ -77,7 +77,10 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
         Command::Check { paths, format } => {
-            let cwd = std::env::current_dir().context("cannot read the working directory")?;
+            // Canonical so absolute inputs (also canonicalized) compare equal.
+            let cwd = std::env::current_dir()
+                .and_then(std::fs::canonicalize)
+                .context("cannot read the working directory")?;
             let files = discover::markdown_files(&cwd, &paths)?;
             let mut checker = Checker::new(cwd);
             let mut findings = Vec::new();

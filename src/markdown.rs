@@ -23,7 +23,14 @@ pub fn parse(source: &str) -> Document {
         | Options::ENABLE_FOOTNOTES;
     let mut doc = Document::default();
     let mut heading: Option<String> = None;
+    // Image alt text contributes nothing to a heading's anchor.
+    let mut image_depth = 0usize;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match &event {
+            Event::Start(Tag::Image { .. }) => image_depth += 1,
+            Event::End(TagEnd::Image) => image_depth -= 1,
+            _ => {}
+        }
         match event {
             Event::Start(Tag::Link {
                 link_type,
@@ -45,7 +52,7 @@ pub fn parse(source: &str) -> Document {
             Event::Start(Tag::Heading { .. }) => heading = Some(String::new()),
             Event::End(TagEnd::Heading(_)) => doc.headings.extend(heading.take()),
             Event::Text(text) | Event::Code(text) => {
-                if let Some(heading) = heading.as_mut() {
+                if let Some(heading) = heading.as_mut().filter(|_| image_depth == 0) {
                     heading.push_str(&text);
                 }
             }

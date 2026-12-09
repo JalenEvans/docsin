@@ -2,13 +2,24 @@
 
 use std::path::{Component, Path, PathBuf};
 
-/// Resolves `.` and `..` lexically and makes `path` relative to `cwd` when it
-/// lies inside it. The result is empty for the working directory itself.
+/// Resolves `path` against the absolute `cwd` and returns it relative to
+/// `cwd`, using `..` when it lies outside. The result is empty for the working
+/// directory itself.
 pub fn normalize(cwd: &Path, path: &Path) -> PathBuf {
-    let path = match path.strip_prefix(cwd) {
-        Ok(rel) if path.is_absolute() => rel,
-        _ => path,
-    };
+    let path = lexical(&cwd.join(path));
+    let mut base = cwd.components().peekable();
+    let mut rest = path.components().peekable();
+    while base.peek().is_some() && base.peek() == rest.peek() {
+        base.next();
+        rest.next();
+    }
+    let mut out: PathBuf = base.map(|_| Component::ParentDir).collect();
+    out.extend(rest);
+    out
+}
+
+/// Resolves `.` and `..` components without touching the filesystem.
+pub fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {

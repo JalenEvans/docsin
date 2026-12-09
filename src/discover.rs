@@ -1,6 +1,7 @@
 //! Finds the Markdown files to check.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -9,18 +10,18 @@ use ignore::WalkBuilder;
 use crate::paths;
 
 /// Returns the Markdown files under `inputs`, keyed and sorted by their
-/// printed path. Explicit files are always included; directories are walked
-/// honoring `.gitignore` (even outside a Git repository) and skipping hidden
-/// entries.
+/// printed path. `cwd` must be canonical. Explicit files and directories are
+/// always included; walks honor `.gitignore` (even outside a Git repository)
+/// and skip hidden entries.
 pub fn markdown_files(cwd: &Path, inputs: &[PathBuf]) -> anyhow::Result<BTreeMap<String, PathBuf>> {
+    let boundary = ignore_boundary(cwd);
     let mut files = BTreeMap::new();
     for input in inputs {
-        let path = paths::normalize(cwd, input);
-        let fs_path = paths::fs_path(&path);
-        let meta = std::fs::metadata(fs_path)
+        let path = paths::normalize(cwd, &resolve(input)?);
+        let meta = fs::metadata(paths::fs_path(&path))
             .with_context(|| format!("cannot access `{}`", input.display()))?;
         if meta.is_dir() {
-            walk(cwd, fs_path, &mut files)?;
+            walk(cwd, boundary, &path, &mut files)?;
         } else if paths::is_markdown(&path) {
             files.insert(paths::display(&path), path);
         } else {
@@ -30,18 +31,64 @@ pub fn markdown_files(cwd: &Path, inputs: &[PathBuf]) -> anyhow::Result<BTreeMap
     Ok(files)
 }
 
-fn walk(cwd: &Path, dir: &Path, files: &mut BTreeMap<String, PathBuf>) -> anyhow::Result<()> {
-    let walker = WalkBuilder::new(dir)
+/// Resolves symlinks in the directories leading to an absolute input, so it
+/// can be expressed relative to the canonical working directory. Relative
+/// inputs are already relative to it and are kept as written.
+fn resolve(input: &Path) -> anyhow::Result<PathBuf> {
+    if !input.is_absolute() {
+        return Ok(input.to_path_buf());
+    }
+    let resolved = match (input.parent(), input.file_name()) {
+        (Some(parent), Some(name)) => fs::canonicalize(parent).map(|dir| dir.join(name)),
+        _ => fs::canonicalize(input),
+    };
+    resolved.with_context(|| format!("cannot access `{}`", input.display()))
+}
+
+/// The highest directory whose `.gitignore` applies: the enclosing Git
+/// repository root, or the working directory outside a repository.
+fn ignore_boundary(cwd: &Path) -> &Path {
+    cwd.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd)
+}
+
+fn walk(
+    cwd: &Path,
+    boundary: &Path,
+    root: &Path,
+    files: &mut BTreeMap<String, PathBuf>,
+) -> anyhow::Result<()> {
+    // Absolute, so entries can be matched against `.gitignore` files rooted
+    // in directories above the walk root.
+    let root = paths::lexical(&cwd.join(root));
+    let mut builder = WalkBuilder::new(&root);
+    builder
         .hidden(true)
-        .parents(true)
+        .parents(false)
         .ignore(false)
         .git_ignore(true)
         .git_global(false)
         .git_exclude(false)
-        .require_git(false)
-        .build();
-    for entry in walker {
-        let entry = entry.with_context(|| format!("cannot walk `{}`", dir.display()))?;
+        .require_git(false);
+    // The walker reads `.gitignore` files from `root` downward. The ones
+    // between `boundary` and `root` are added as explicit ignores instead,
+    // because the walker's own parent search does not stop at the boundary.
+    // Explicit ignores rank below the walker's own files and the last added
+    // is consulted first, so adding them shallowest first gives Git's
+    // deepest-wins precedence. `add_ignore` roots each file's patterns at the
+    // builder's current directory, so point it at the file's directory.
+    for dir in ancestors_between(boundary, &root) {
+        let file = dir.join(".gitignore");
+        if file.is_file() {
+            builder.current_dir(dir);
+            // Like Git, skip invalid patterns rather than failing the run.
+            let _ = builder.add_ignore(file);
+        }
+    }
+    builder.current_dir(cwd);
+    for entry in builder.build() {
+        let entry = entry.with_context(|| format!("cannot walk `{}`", root.display()))?;
         if !entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
         }
@@ -51,4 +98,20 @@ fn walk(cwd: &Path, dir: &Path, files: &mut BTreeMap<String, PathBuf>) -> anyhow
         }
     }
     Ok(())
+}
+
+/// `boundary` and the directories below it that contain `root` (excluding
+/// `root` itself), shallowest first. Empty when `root` is not strictly inside
+/// `boundary`.
+fn ancestors_between(boundary: &Path, root: &Path) -> Vec<PathBuf> {
+    let Ok(below) = root.strip_prefix(boundary) else {
+        return Vec::new();
+    };
+    let mut dir = boundary.to_path_buf();
+    let mut dirs = Vec::new();
+    for component in below.components() {
+        dirs.push(dir.clone());
+        dir.push(component);
+    }
+    dirs
 }

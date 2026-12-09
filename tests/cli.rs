@@ -448,3 +448,246 @@ fn unreadable_file_is_a_tool_error() {
     }
     assert_tool_error(dir.path(), &[]);
 }
+
+// --- ignore rule boundaries ---
+
+/// `outer/.gitignore` ignores all Markdown; the project is `outer/proj`.
+fn nested_project() -> (TempDir, PathBuf) {
+    let outer = tempdir();
+    write(outer.path(), ".gitignore", "*.md\n");
+    write(outer.path(), "proj/a.md", "[x](gone)\n");
+    let proj = outer.path().join("proj");
+    (outer, proj)
+}
+
+#[test]
+fn gitignore_above_the_working_directory_is_not_applied_outside_a_repo() {
+    let (_outer, proj) = nested_project();
+    assert_findings(&proj, &[], &[target("a.md", 1, 1, "gone")]);
+}
+
+#[test]
+fn gitignore_above_the_repository_root_is_not_applied() {
+    let (_outer, proj) = nested_project();
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&proj)
+        .status();
+    if !init.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: git is not available");
+        return;
+    }
+    assert_findings(&proj, &[], &[target("a.md", 1, 1, "gone")]);
+}
+
+#[test]
+fn working_directory_gitignore_applies_to_relative_walk_roots() {
+    let dir = tempdir();
+    write(dir.path(), ".gitignore", "sub/x.md\n");
+    write(dir.path(), "sub/x.md", "[x](gone)\n");
+    write(dir.path(), "sub/y.md", "[x](gone)\n");
+    assert_findings(dir.path(), &["sub"], &[target("sub/y.md", 1, 1, "gone")]);
+}
+
+/// Initializes a repository in a new temp dir, or `None` without git.
+fn git_repo() -> Option<TempDir> {
+    let dir = tempdir();
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(dir.path())
+        .status();
+    if !init.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: git is not available");
+        return None;
+    }
+    Some(dir)
+}
+
+#[test]
+fn deeper_gitignore_negation_wins_regardless_of_cwd() {
+    let Some(repo) = git_repo() else { return };
+    write(repo.path(), ".gitignore", "*.md\n");
+    write(repo.path(), "docs/.gitignore", "!keep.md\n");
+    write(repo.path(), "docs/keep.md", "[x](gone)\n");
+    assert_findings(repo.path(), &[], &[target("docs/keep.md", 1, 1, "gone")]);
+    assert_findings(
+        &repo.path().join("docs"),
+        &[],
+        &[target("keep.md", 1, 1, "gone")],
+    );
+}
+
+#[test]
+fn repository_root_gitignore_applies_from_a_subdirectory() {
+    let Some(repo) = git_repo() else { return };
+    write(repo.path(), ".gitignore", "docs/x.md\n");
+    write(repo.path(), "docs/x.md", "[x](gone)\n");
+    write(repo.path(), "docs/y.md", "[x](gone)\n");
+    assert_findings(
+        &repo.path().join("docs"),
+        &[],
+        &[target("y.md", 1, 1, "gone")],
+    );
+}
+
+// --- byte order mark ---
+
+#[test]
+fn byte_order_mark_does_not_hide_the_first_heading() {
+    let dir = tempdir();
+    write(dir.path(), "bom.md", "\u{feff}# Title\n");
+    write(dir.path(), "index.md", "[a](bom.md#title)\n");
+    assert_findings(dir.path(), &[], &[]);
+}
+
+#[test]
+fn byte_order_mark_does_not_shift_columns() {
+    let dir = tempdir();
+    write(dir.path(), "a.md", "\u{feff}[x](gone)\n");
+    assert_findings(dir.path(), &[], &[target("a.md", 1, 1, "gone")]);
+}
+
+// --- printed paths outside or absolute ---
+
+/// `proj/x.md` with one finding, checked from `proj/sub`.
+fn parent_tree() -> (TempDir, PathBuf) {
+    let dir = tempdir();
+    write(dir.path(), "proj/x.md", "[x](gone)\n");
+    fs::create_dir_all(dir.path().join("proj/sub")).unwrap();
+    let cwd = dir.path().join("proj/sub");
+    (dir, cwd)
+}
+
+#[test]
+fn parent_relative_path_prints_relative_to_cwd() {
+    let (_dir, cwd) = parent_tree();
+    assert_findings(&cwd, &["../x.md"], &[target("../x.md", 1, 1, "gone")]);
+}
+
+#[test]
+fn canonical_absolute_path_prints_relative_to_cwd() {
+    let (dir, cwd) = parent_tree();
+    let file = dir.path().canonicalize().unwrap().join("proj/x.md");
+    assert_findings(
+        &cwd,
+        &[file.to_str().unwrap()],
+        &[target("../x.md", 1, 1, "gone")],
+    );
+}
+
+/// On macOS the temp dir is reached through the `/var` symlink, while the
+/// process sees its working directory under `/private/var`.
+#[test]
+fn symlinked_absolute_path_prints_relative_to_cwd() {
+    let (dir, cwd) = parent_tree();
+    let file = dir.path().join("proj/x.md");
+    assert_findings(
+        &cwd,
+        &[file.to_str().unwrap()],
+        &[target("../x.md", 1, 1, "gone")],
+    );
+}
+
+#[test]
+fn relative_and_absolute_inputs_for_one_file_are_deduplicated() {
+    let (dir, cwd) = parent_tree();
+    let plain = dir.path().join("proj/x.md");
+    let canonical = plain.canonicalize().unwrap();
+    assert_findings(
+        &cwd,
+        &[
+            "../x.md",
+            canonical.to_str().unwrap(),
+            plain.to_str().unwrap(),
+        ],
+        &[target("../x.md", 1, 1, "gone")],
+    );
+}
+
+// --- GitHub slug rules ---
+
+#[test]
+fn slugs_keep_combining_marks_and_connector_punctuation() {
+    let dir = tempdir();
+    write(
+        dir.path(),
+        "index.md",
+        concat!(
+            "## Cafe\u{301}\n",
+            "## नमस्ते\n",
+            "## a\u{203f}b\n",
+            "\n",
+            "[a](#cafe\u{301})\n",
+            "[b](#नमस्ते)\n",
+            "[c](#a\u{203f}b)\n",
+        ),
+    );
+    assert_findings(dir.path(), &[], &[]);
+}
+
+/// An image contributes no text to its heading, and GitHub does not trim the
+/// space left behind: it becomes a leading or trailing `-`.
+#[test]
+fn image_alt_text_is_excluded_from_heading_slugs() {
+    let dir = tempdir();
+    write(dir.path(), "b.svg", "<svg/>\n");
+    write(
+        dir.path(),
+        "index.md",
+        concat!(
+            "## ![badge](b.svg) Install\n",
+            "## Usage ![badge](b.svg)\n",
+            "\n",
+            "[a](#-install)\n",
+            "[b](#usage-)\n",
+            "[c](#badge-install)\n",
+        ),
+    );
+    assert_findings(
+        dir.path(),
+        &[],
+        &[anchor("index.md", 6, 1, "badge-install", "index.md")],
+    );
+}
+
+// --- declared choices ---
+
+#[test]
+fn percent_encoded_fragment_matches_heading() {
+    let dir = tempdir();
+    write(dir.path(), "index.md", "## Café\n\n[a](#caf%C3%A9)\n");
+    assert_findings(dir.path(), &[], &[]);
+}
+
+#[test]
+fn invalid_utf8_anchor_target_is_a_tool_error() {
+    let dir = tempdir();
+    write(dir.path(), ".hid/bad.md", b"\xff\xfe\n");
+    write(dir.path(), "bad.md", b"\xff\xfe\n");
+    write(dir.path(), "hidden.md", "[a](.hid/bad.md#top)\n");
+    write(dir.path(), "outside.md", "[a](bad.md#top)\n");
+    assert_tool_error(dir.path(), &["hidden.md"]);
+    assert_tool_error(dir.path(), &["outside.md"]);
+}
+
+/// Hidden entries are skipped when found by a walk, not when passed as a root.
+#[test]
+fn explicitly_passed_hidden_directory_is_checked() {
+    let dir = tempdir();
+    write(dir.path(), ".hid/a.md", "[x](gone)\n");
+    write(dir.path(), ".hid/.deeper.md", "[x](gone)\n");
+    assert_findings(dir.path(), &[".hid"], &[target(".hid/a.md", 1, 1, "gone")]);
+}
+
+#[test]
+fn json_escapes_backslashes_and_control_characters() {
+    let dir = tempdir();
+    write(dir.path(), "a.md", "[x](a\\b.md)\n[y](c&#1;d.md)\n");
+    let (code, stdout, stderr) = run(docsin(dir.path()).args(["--format", "json"]));
+    let want = concat!(
+        r#"[{"path":"a.md","line":1,"column":1,"rule":"missing-target","message":"link target `a\\b.md` does not exist"},"#,
+        r#"{"path":"a.md","line":2,"column":1,"rule":"missing-target","message":"link target `c\u0001d.md` does not exist"}]"#,
+    );
+    assert_eq!(compact_json(&stdout), want, "stderr: {stderr}");
+    assert_eq!(code, Some(1));
+}
