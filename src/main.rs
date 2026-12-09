@@ -32,8 +32,8 @@ struct Cli {
 enum Command {
     /// Check documentation files
     Check {
-        /// Files or directories to check
-        #[arg(default_value = ".")]
+        /// Files or directories to check [default: the current directory,
+        /// unless it is itself ignored]
         paths: Vec<PathBuf>,
 
         /// Output format

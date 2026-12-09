@@ -6,16 +6,24 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use ignore::WalkBuilder;
+use ignore::gitignore::Gitignore;
 
 use crate::paths;
 
 /// Returns the Markdown files under `inputs`, keyed and sorted by their
 /// printed path. `cwd` must be canonical. Explicit files and directories are
 /// always included; walks honor `.gitignore` (even outside a Git repository)
-/// and skip hidden entries.
+/// and skip hidden entries. With no inputs the working directory is walked,
+/// unless the ignore rules above it exclude it.
 pub fn markdown_files(cwd: &Path, inputs: &[PathBuf]) -> anyhow::Result<BTreeMap<String, PathBuf>> {
     let boundary = ignore_boundary(cwd);
     let mut files = BTreeMap::new();
+    if inputs.is_empty() {
+        if !is_ignored(boundary, cwd) {
+            walk(cwd, boundary, Path::new(""), &mut files)?;
+        }
+        return Ok(files);
+    }
     for input in inputs {
         let path = paths::normalize(cwd, &resolve(input)?);
         let meta = fs::metadata(paths::fs_path(&path))
@@ -98,6 +106,30 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// Whether directory `dir` (absolute) is excluded by the `.gitignore` files
+/// between `boundary` and it. As in Git, it is excluded when it or any
+/// directory between it and `boundary` is matched, with the deepest
+/// `.gitignore` taking precedence, and a negation cannot re-include anything
+/// below an excluded directory.
+fn is_ignored(boundary: &Path, dir: &Path) -> bool {
+    let parents = ancestors_between(boundary, dir);
+    // Matchers in effect so far, shallowest first.
+    let mut matchers: Vec<Gitignore> = Vec::new();
+    for (i, parent) in parents.iter().enumerate() {
+        matchers.push(Gitignore::new(parent.join(".gitignore")).0);
+        let candidate = parents.get(i + 1).map_or(dir, PathBuf::as_path);
+        let verdict = matchers
+            .iter()
+            .rev()
+            .map(|gitignore| gitignore.matched(candidate, true))
+            .find(|m| !m.is_none());
+        if verdict.is_some_and(|m| m.is_ignore()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `boundary` and the directories below it that contain `root` (excluding
