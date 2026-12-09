@@ -86,8 +86,39 @@ you pass explicitly are always checked.
 | `new <TYPE> <PATH>` | Creates a doc from a template. Never replaces an existing file. |
 | `baseline` | Records current findings in `docsin.baseline.json` so `check` suppresses them. |
 | `accept` | Records the code that docs reference in `docsin.lock`. |
+| `status` | Read-only summary of files, types, findings, baseline and code references. `--format` is `human` or `json`. Exits 0. |
+| `doctor` | Diagnoses the setup. Each check is `ok`, `warn` or `error`. Exits 1 only if a check reports an error. |
 
 Run `docsin <command> --help` for all options.
+
+### Status and doctor
+
+Sample output from this repository:
+
+```text
+$ docsin status
+Markdown files: 4
+Typed docs: 2 (front matter 0, [types] 0, convention 2)
+Findings: 0
+Baseline: none
+Code references: 0
+
+$ docsin doctor
+ok    git: git version 2.54.0 (Apple Git-157)
+ok    repository: in a git repository; docsin reads its files from the root `.`
+ok    history: full history
+ok    config: docsin.toml is valid
+ok    templates: built-in templates only (no .docsin/templates)
+ok    baseline: none (docsin.baseline.json not present)
+ok    lock: none (docsin.lock not present)
+ok    rumdl: none (.rumdl.toml not present; rumdl defaults apply)
+```
+
+### Previewing changes
+
+`baseline`, `accept` and `new` take `--dry-run`: they print a unified diff of
+what they would write and write nothing. `init --dry-run` prints its report
+with "Would create docsin.toml". A dry run exits 0 unless the tool fails.
 
 ### Rules
 
@@ -124,8 +155,8 @@ apply. For files with a per-file flavor, the output can differ from running
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No findings. |
-| 1 | Findings (or, for `fmt --check`, files that would change). |
+| 0 | No findings. `status` always exits 0, and `doctor` exits 0 unless a check reports an error. |
+| 1 | Findings (or, for `fmt --check`, files that would change; for `doctor`, an error check). |
 | 2 | A tool error, such as an unreadable file or invalid configuration. |
 
 ## Output formats
@@ -328,6 +359,11 @@ as a gate. Consider adding these lines to your repo's `AGENTS.md` or
   `docsin accept <doc>`. Never accept blindly.
 - To create docs, run `docsin new <type> <path> --set key=value`. It is
   non-interactive.
+- For a quick overview, run `docsin status --format json`. When commands fail
+  unexpectedly (for example a shallow clone breaking `--changed`), run
+  `docsin doctor`.
+- Before `docsin accept` or `docsin baseline`, run it with `--dry-run` to see
+  what would change.
 - Before handing back, run `docsin fmt`, then `docsin check`.
 
 ## Contributing and changes

@@ -12,6 +12,8 @@ First release.
 
 - `docsin init` writes a starter `docsin.toml` and reports the files found,
   conventional types, findings and next steps.
+- `docsin status` (read-only summary) and `docsin doctor` (setup diagnostics).
+- `--dry-run` for `baseline`, `accept`, `new` and `init`.
 - `docsin check` reports broken relative links (`missing-target`) and broken
   heading anchors (`missing-anchor`) in Markdown files.
 - `.gitignore` handling, `exclude` in `docsin.toml`, and `--exclude`.
