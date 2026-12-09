@@ -842,6 +842,75 @@ fn baselined_staleness_with_a_quoted_path_is_suppressed_from_another_directory()
 }
 
 #[test]
+fn accept_command_prefixes_a_dash_leading_doc_path_with_dot_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Svc.cs", &class_with(METHOD));
+    write(dir.path(), "-draft.md", "[l](Svc.cs#Svc.M)\n");
+    write(dir.path(), "-my draft.md", "[l](Svc.cs#Svc.M)\n");
+    accept_ok(dir.path(), &[]);
+    write(dir.path(), "Svc.cs", &class_with(CHANGED_METHOD));
+    // The review mention is unchanged; only the command is adjusted.
+    assert_check(
+        dir.path(),
+        &[
+            stale_quoted("-draft.md", "./-draft.md", "Svc.cs"),
+            stale_quoted("-my draft.md", "'./-my draft.md'", "Svc.cs"),
+        ],
+    );
+}
+
+#[test]
+fn the_suggested_dash_command_actually_works() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Svc.cs", &class_with(METHOD));
+    write(dir.path(), "-draft.md", "[l](Svc.cs#Svc.M)\n");
+    accept_ok(dir.path(), &[]);
+    write(dir.path(), "Svc.cs", &class_with(CHANGED_METHOD));
+    assert_check(
+        dir.path(),
+        &[stale_quoted("-draft.md", "./-draft.md", "Svc.cs")],
+    );
+    accept_ok(dir.path(), &["./-draft.md"]);
+    assert_check(dir.path(), &[]);
+}
+
+#[test]
+fn unlocked_accept_command_prefixes_a_dash_leading_doc_path() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Svc.cs", &class_with(METHOD));
+    write(dir.path(), "a.md", "[l](Svc.cs#Svc.M)\n");
+    accept_ok(dir.path(), &[]);
+    write(dir.path(), "-new.md", "[l](Svc.cs#Svc.M)\n");
+    assert_check(
+        dir.path(),
+        &[
+            "-new.md:1:1: unlocked-reference `Svc.M` in `Svc.cs` is not in docsin.lock; review `-new.md`, then run `docsin accept ./-new.md`"
+                .to_owned(),
+        ],
+    );
+}
+
+#[test]
+fn baselined_staleness_with_a_dash_leading_path_is_suppressed_from_another_directory() {
+    let Some(repo) = git_repo() else { return };
+    write(repo.path(), "Svc.cs", &class_with(METHOD));
+    write(repo.path(), "sub/-d.md", "[l](../Svc.cs#Svc.M)\n");
+    accept_ok(repo.path(), &[]);
+    write(repo.path(), "Svc.cs", &class_with(CHANGED_METHOD));
+    let sub = repo.path().join("sub");
+    // From `sub` the doc starts with a dash; from the root it does not.
+    assert_check(&sub, &[stale_quoted("-d.md", "./-d.md", "../Svc.cs")]);
+    assert_check(
+        repo.path(),
+        &[stale_quoted("sub/-d.md", "sub/-d.md", "Svc.cs")],
+    );
+    let (code, stdout, stderr) = docsin(repo.path(), &["baseline"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
+    assert_check(repo.path(), &[]);
+    assert_check(&sub, &[]);
+}
+
+#[test]
 fn staleness_findings_appear_in_json_output_with_exit_1() {
     let dir = project(&class_with(METHOD), &["Svc.M"]);
     accept_ok(dir.path(), &[]);

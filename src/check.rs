@@ -73,7 +73,15 @@ impl Message {
             .map(|part| match part {
                 Part::Text(text) => text.clone(),
                 Part::Path(p) => path(p),
-                Part::ShellPath(p) => shell_quote(&path(p)),
+                Part::ShellPath(p) => {
+                    // A leading `-` would be read as an option.
+                    let rendered = path(p);
+                    if rendered.starts_with('-') {
+                        shell_quote(&format!("./{rendered}"))
+                    } else {
+                        shell_quote(&rendered)
+                    }
+                }
             })
             .collect()
     }
