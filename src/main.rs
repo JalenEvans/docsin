@@ -1,12 +1,22 @@
+mod check;
+mod discover;
+mod markdown;
+mod paths;
+mod report;
+mod slug;
+
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
+
+use check::Checker;
 
 /// No findings.
 const EXIT_CLEAN: u8 = 0;
 /// Checks ran and reported findings.
-#[allow(dead_code)] // Part of the exit-code contract; unused until checks exist.
 const EXIT_FINDINGS: u8 = 1;
 /// Usage, configuration, or tool error.
 const EXIT_ERROR: u8 = 2;
@@ -66,9 +76,33 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
-        Command::Check {
-            paths: _,
-            format: _,
-        } => Ok(EXIT_CLEAN),
+        Command::Check { paths, format } => {
+            let cwd = std::env::current_dir().context("cannot read the working directory")?;
+            let files = discover::markdown_files(&cwd, &paths)?;
+            let mut checker = Checker::new(cwd);
+            let mut findings = Vec::new();
+            for (shown, path) in &files {
+                findings.extend(checker.check_file(shown, path)?);
+            }
+            findings.sort_by(|a, b| {
+                (a.path.as_bytes(), a.line, a.column).cmp(&(b.path.as_bytes(), b.line, b.column))
+            });
+
+            let out = match format {
+                Format::Human => report::human(&findings),
+                Format::Json => report::json(&findings),
+            };
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(out.as_bytes())
+                .and_then(|()| stdout.flush())
+                .context("cannot write output")?;
+
+            Ok(if findings.is_empty() {
+                EXIT_CLEAN
+            } else {
+                EXIT_FINDINGS
+            })
+        }
     }
 }
