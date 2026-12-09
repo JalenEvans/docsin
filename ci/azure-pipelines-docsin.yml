@@ -1,0 +1,75 @@
+# Azure Pipelines step template: install and run docsin.
+#
+# Usage:
+#   steps:
+#     - template: ci/azure-pipelines-docsin.yml@docsin   # repository resource
+#       parameters:
+#         args: check --format azure
+#         version: v0.1.0
+#
+# Requires `cargo` and `git` on the agent (present on Microsoft-hosted images) and
+# a C compiler (tree-sitter). Until docsin is published to crates.io this builds
+# from git. `version` is required: an exact tag, branch, or full commit SHA (a
+# tag or SHA is recommended for reproducible runs). Unresolvable refs fail the step.
+
+parameters:
+  - name: args
+    type: string
+    default: check --format azure
+  - name: version # required: exact tag, branch, or full 40-char SHA (no default)
+    type: string
+
+steps:
+  - bash: |
+      set -euo pipefail
+      repo=https://github.com/JalenEvans/docsin
+      ref="$DOCSIN_REF"
+      sha=""
+      # Exact ref match only; never fall back to HEAD.
+      if [[ -z "$ref" ]]; then
+        :
+      elif [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+        sha="$ref"
+      else
+        resolve() { # $1 = full ref name; prints the exact match's commit
+          git ls-remote "$repo" "$1" | WANT="$1" awk '$2 == ENVIRON["WANT"] { print $1 }'
+        }
+        sha=$(resolve "refs/tags/${ref}^{}")             # annotated tag, peeled
+        [[ -n "$sha" ]] || sha=$(resolve "refs/tags/${ref}")
+        [[ -n "$sha" ]] || sha=$(resolve "refs/heads/${ref}")
+      fi
+      if [[ -z "$sha" ]]; then
+        echo "##vso[task.logissue type=error]Could not resolve docsin ref '${ref}' (expected a tag, branch, or full commit SHA)"
+        exit 1
+      fi
+      echo "##vso[task.setvariable variable=docsinSha]$sha"
+    displayName: Resolve docsin ref
+    env:
+      DOCSIN_REF: ${{ parameters.version }}
+
+  - task: Cache@2
+    displayName: Cache docsin binary
+    inputs:
+      key: 'docsin | "$(Agent.OS)" | "$(Agent.OSArchitecture)" | $(docsinSha)'
+      path: $(Pipeline.Workspace)/docsin-root
+      cacheHitVar: DOCSIN_CACHE_HIT
+
+  - bash: |
+      cargo install --locked --git https://github.com/JalenEvans/docsin \
+        --rev "$DOCSIN_SHA" --root "$DOCSIN_ROOT" docsin
+    displayName: Install docsin
+    condition: and(succeeded(), ne(variables.DOCSIN_CACHE_HIT, 'true'))
+    env:
+      DOCSIN_SHA: $(docsinSha)
+      DOCSIN_ROOT: $(Pipeline.Workspace)/docsin-root
+
+  - bash: echo "##vso[task.prependpath]$(Pipeline.Workspace)/docsin-root/bin"
+    displayName: Add docsin to PATH
+
+  - bash: |
+      set -f  # no glob expansion of args
+      # shellcheck disable=SC2086
+      docsin $DOCSIN_ARGS
+    displayName: Run docsin
+    env:
+      DOCSIN_ARGS: ${{ parameters.args }}

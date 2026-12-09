@@ -1,0 +1,21 @@
+- id: docsin-check
+  name: docsin check
+  description: Deterministic documentation checks (links, anchors, templates, code references).
+  entry: docsin check
+  language: rust
+  # Whole-repo, not per-file: link/anchor and code-reference checks depend on
+  # files that are not staged (a deleted or renamed link target, or changed
+  # source code, breaks docs that did not change). Passing explicit filenames
+  # would also bypass directory discovery and ignore-file semantics.
+  pass_filenames: false
+  always_run: true
+
+- id: docsin-fmt
+  name: docsin fmt
+  description: Format Markdown files.
+  entry: docsin fmt
+  language: rust
+  # Runs only when Markdown is staged, but formats the whole repo (respecting
+  # excludes) rather than passing individual filenames.
+  pass_filenames: false
+  types: [markdown]

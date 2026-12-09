@@ -1,0 +1,27 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Derived from `cargo metadata` license fields (all targets, incl. dev-deps).
+# For OR-expressions only one alternative needs to be allowed.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Unicode-3.0", # unicode-ident and friends: "(MIT OR Apache-2.0) AND Unicode-3.0"
+  "Zlib",
+  "BSD-2-Clause", # "Apache-2.0 OR BSD-2-Clause"
+  "BSL-1.0", # "Apache-2.0 WITH LLVM-exception OR BSL-1.0"
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

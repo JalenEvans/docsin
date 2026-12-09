@@ -1,0 +1,118 @@
+name: docsin
+description: Deterministic documentation checks for your repo
+branding:
+  icon: check-circle
+  color: blue
+
+# NOTE: until docsin is published to crates.io this action builds from source
+# (no prebuilt binary). Once published, switch to `cargo install docsin` or a
+# release binary to avoid the compile step.
+#
+# By default it builds exactly the checkout of this action that the workflow
+# pinned (`uses: JalenEvans/docsin@<ref>`), i.e. `$GITHUB_ACTION_PATH`. That
+# avoids `github.action_ref`, which is unreliable inside composite run steps
+# (https://github.com/actions/runner/issues/2473).
+
+inputs:
+  args:
+    description: Arguments passed to docsin (split on whitespace; no shell quoting).
+    default: check --format github
+  version:
+    description: >-
+      Optional override: install this ref of the docsin repository instead of the
+      pinned action checkout. Must be an exact tag name, branch name, or full
+      40-character commit SHA. Fails if it cannot be resolved.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve docsin source and cache key
+      id: resolve
+      shell: bash
+      env:
+        DOCSIN_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        repo=https://github.com/JalenEvans/docsin
+
+        if [[ -z "$DOCSIN_VERSION" ]]; then
+          # Default: build the pinned action checkout; key on its content.
+          if command -v sha256sum >/dev/null 2>&1; then
+            sum256() { sha256sum "$@"; }
+          else
+            sum256() { shasum -a 256 "$@"; }
+          fi
+          cd "$GITHUB_ACTION_PATH"
+          files=(Cargo.toml Cargo.lock)
+          while IFS= read -r -d '' f; do files+=("$f"); done \
+            < <(find src -type f -print0 | LC_ALL=C sort -z)
+          hash=$(sum256 "${files[@]}" | sum256 | cut -d' ' -f1)
+          [[ -n "$hash" ]] || { echo "::error::Could not hash the docsin action sources"; exit 1; }
+          echo "mode=path" >> "$GITHUB_OUTPUT"
+          echo "key=path-$hash" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Explicit override: exact ref match only; never fall back to HEAD.
+        ref="$DOCSIN_VERSION"
+        sha=""
+        if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+          sha="$ref"
+        else
+          resolve() { # $1 = full ref name; prints the exact match's commit
+            git ls-remote "$repo" "$1" | WANT="$1" awk '$2 == ENVIRON["WANT"] { print $1 }'
+          }
+          sha=$(resolve "refs/tags/${ref}^{}")             # annotated tag, peeled
+          [[ -n "$sha" ]] || sha=$(resolve "refs/tags/${ref}")
+          [[ -n "$sha" ]] || sha=$(resolve "refs/heads/${ref}")
+        fi
+        if [[ -z "$sha" ]]; then
+          echo "::error::Could not resolve docsin version '${ref}' (expected an exact tag, branch, or full commit SHA)"
+          exit 1
+        fi
+        echo "mode=git" >> "$GITHUB_OUTPUT"
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        echo "key=git-$sha" >> "$GITHUB_OUTPUT"
+
+    # A dedicated install root is cached, not ~/.cargo/bin: that directory holds
+    # the runner's rustup proxies (cargo, rustc, ...) and restoring a stale copy
+    # over them could break the toolchain.
+    - name: Cache docsin binary
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/docsin-root
+        key: docsin-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.key }}
+
+    - name: Install docsin
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DOCSIN_MODE: ${{ steps.resolve.outputs.mode }}
+        DOCSIN_SHA: ${{ steps.resolve.outputs.sha }}
+        DOCSIN_ROOT: ${{ runner.temp }}/docsin-root
+        CARGO_TARGET_DIR: ${{ runner.temp }}/docsin-target
+      run: |
+        set -euo pipefail
+        if [[ "$DOCSIN_MODE" == path ]]; then
+          cargo install --locked --path "$GITHUB_ACTION_PATH" --root "$DOCSIN_ROOT"
+        else
+          cargo install --locked --git https://github.com/JalenEvans/docsin \
+            --rev "$DOCSIN_SHA" --root "$DOCSIN_ROOT" docsin
+        fi
+
+    - name: Add docsin to PATH
+      shell: bash
+      env:
+        DOCSIN_ROOT: ${{ runner.temp }}/docsin-root
+      run: echo "$DOCSIN_ROOT/bin" >> "$GITHUB_PATH"
+
+    - name: Run docsin
+      shell: bash
+      env:
+        DOCSIN_ARGS: ${{ inputs.args }}
+      run: |
+        set -f  # no glob expansion of args
+        # shellcheck disable=SC2086
+        docsin $DOCSIN_ARGS

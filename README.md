@@ -1,5 +1,219 @@
 # docsin
 
-Deterministic documentation checks for your repo.
+Deterministic documentation checks for your repo. docsin runs offline,
+prints the same output on every run, and uses no LLMs.
 
-Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+It checks that Markdown links and anchors resolve, that docs follow a
+template for their type, and that docs referencing code (C#) notice when
+that code changes. It also formats Markdown with [rumdl](https://github.com/rvben/rumdl).
+
+## Install
+
+docsin is not on crates.io yet. Install it from Git:
+
+```sh
+cargo install --git https://github.com/JalenEvans/docsin --locked
+```
+
+Or build from a checkout with `cargo build --release`.
+
+You need Rust 1.94 or newer and a C compiler (tree-sitter is built from
+source). Windows is not yet supported.
+
+## Quick start
+
+```sh
+docsin check                # check every Markdown file under the current directory
+docsin fmt --check          # list files that formatting would change
+docsin fmt                  # format them in place
+docsin new how-to docs/deploy.md --set goal="deploy the app"
+```
+
+`check` with no paths walks the current directory. Files and directories
+you pass explicitly are always checked.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `check` | Reports findings in Markdown files. |
+| `fmt` | Formats Markdown with rumdl. `--check` writes nothing, lists the files that would change, and exits 1 if any. |
+| `new <TYPE> <PATH>` | Creates a doc from a template. Never replaces an existing file. |
+| `baseline` | Records current findings in `docsin.baseline.json` so `check` suppresses them. |
+| `accept` | Records the code that docs reference in `docsin.lock`. |
+
+Run `docsin <command> --help` for all options.
+
+### Rules
+
+| Rule | Reports |
+| --- | --- |
+| `missing-target` | A link to a file that does not exist. |
+| `missing-anchor` | A link to a heading anchor that does not exist. |
+| `missing-section`, `section-order`, `missing-content`, `unknown-type` | A typed doc that does not match its template. |
+| `missing-symbol` | A code reference to a symbol that is not in the file. |
+| `unlocked-reference`, `stale-reference` | A code reference that is not in `docsin.lock`, or whose code changed since it was accepted. |
+
+### Formatting
+
+`fmt` applies rumdl's fixable rules (rumdl 0.3.4) to the same files
+`check` would check, and keeps front matter as written. It reads only
+`.rumdl.toml` at the repository root, including per-file settings such as
+`per-file-ignores` and `per-file-flavor`. Without that file, rumdl's defaults
+apply. For files with a per-file flavor, the output can differ from running
+`rumdl fmt` directly.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | No findings. |
+| 1 | Findings (or, for `fmt --check`, files that would change). |
+| 2 | A tool error, such as an unreadable file or invalid configuration. |
+
+## Output formats
+
+`check --format` takes one of:
+
+- `human` (default): `path:line:col: rule message` lines.
+- `json`: an array of findings.
+- `github`: GitHub Actions `::error` commands.
+- `azure`: Azure Pipelines `##vso[task.logissue]` commands.
+- `sarif`: a SARIF 2.1.0 log.
+
+The CI formats expect you to run docsin from the repository root so that
+reported paths match the repository.
+
+## Checking only changed docs
+
+`check --changed <REF>` checks only the docs affected by changes since
+`git merge-base <REF> HEAD`. A doc is checked when it changed (committed,
+staged, unstaged or untracked) or links to a file that changed. A link can be
+plain, an anchor, or a code reference, and the target may be deleted or renamed.
+
+```sh
+docsin check --changed origin/main --format github
+```
+
+It needs a git repository. In a shallow clone, fetch enough history to find the
+merge base (for example `fetch-depth: 0` in GitHub Actions). A link to a
+directory is not selected by changes inside that directory.
+
+## Configuration
+
+Which files are checked:
+
+- Directory walks honor `.gitignore` (even outside a Git repository) and skip
+  hidden entries.
+- `exclude` in `docsin.toml` at the repository root (or the current directory
+  outside a repository) lists `.gitignore`-syntax patterns relative to that file.
+- `--exclude <PATTERN>` adds patterns, matched relative to the current
+  directory. It is repeatable and applies only below the current directory.
+- Explicit paths are always checked. The contents of a passed directory still
+  follow the excludes.
+
+```toml
+exclude = ["tests/fixtures/", "drafts/"]
+```
+
+## Templates
+
+A doc opts into structure checks with a `type` in its front matter:
+
+```markdown
+---
+type: how-to
+---
+```
+
+Built-in types are `tutorial`, `how-to`, `reference`, `explanation`, `readme`
+and `adr`. A template is a Markdown file whose headings are the sections a doc
+of that type must contain, in order and at the same level. Add your own, or
+override a built-in, in `.docsin/templates/` at the repository root.
+
+Heading markers adjust a template:
+
+- `<!-- optional -->` makes the section optional.
+- `<!-- requires: KIND -->` requires content in the section. `KIND` is
+  `paragraph`, `ordered-list`, `unordered-list`, `code-block` or `table`.
+- `{{name}}` in a heading matches one or more characters. `docsin new` fills
+  it from `--set name=value`, and leaves unset placeholders as written.
+
+A document that starts with a `---` rule is treated as front matter. If the
+front matter is never closed, docsin runs no structure checks on that doc.
+
+## Code references
+
+A link to a C# file with a symbol fragment is checked against the code:
+
+```markdown
+[Submit](src/Svc.cs#Svc.Submit)
+```
+
+- The fragment is a symbol path such as `Type.Member`. The namespace is
+  optional, and nested types need their enclosing types.
+- Types (class, struct, interface, record, enum, delegate), methods,
+  constructors (`Type.Type`), properties, fields, events and enum members can
+  be referenced. Operators, indexers, destructors and local functions cannot.
+- A name that matches several overloads refers to all of them.
+- A `.cs` file that is not valid UTF-8 is a tool error.
+
+### Staleness
+
+Staleness checking is opt-in. Run `docsin accept` to fingerprint every
+resolvable reference in the selected docs into `docsin.lock` at the
+repository root. Once that file exists, `check` reports references whose code
+changed (`stale-reference`) and references that were never accepted
+(`unlocked-reference`). Re-run `docsin accept` after reviewing the doc.
+With paths, `accept` replaces only those docs' entries and keeps the rest.
+With no paths, it also drops entries for docs that no longer exist.
+
+By default a reference covers the symbol's signature, so a body-only edit is
+not a change. Append `?body` to cover the whole declaration:
+
+```markdown
+[Submit](src/Svc.cs#Svc.Submit?body)
+```
+
+Comments, formatting, line endings and overload order never count as a
+change. `///` doc comments are not covered either. Fingerprints are computed
+from the parsed tokens, so upgrading the tree-sitter C# grammar can change
+them and make references stale.
+
+## Baseline
+
+`docsin baseline` writes every current finding (without line and column) to
+`docsin.baseline.json` at the repository root, and `check` then suppresses
+matching findings. Matching ignores line numbers, so findings survive edits
+above them. Each entry suppresses one finding. The whole file is replaced with
+the findings from the selected paths, so entries for other paths are dropped.
+Use `check --no-baseline` to see everything.
+
+## Using docsin in CI
+
+Until docsin is published to crates.io, all of these build it from git. The
+docsin repository must be public for other repositories to use them.
+
+- **GitHub Actions:** `uses: JalenEvans/docsin@<ref>` with an optional `args`
+  input (default `check --format github`, split on whitespace) and an optional
+  `version` input (tag, branch or full commit SHA; defaults to `<ref>`).
+- **Azure Pipelines:** the step template `ci/azure-pipelines-docsin.yml`, via a
+  repository resource, with `args` (default `check --format azure`) and
+  `version` parameters. It needs `cargo`, `git` and a C compiler on the agent.
+- **pre-commit:** hooks `docsin-check` (whole repo, on every commit) and
+  `docsin-fmt` (when Markdown is staged, formats the whole repository, so
+  excludes apply). For a faster local check, run `docsin check --changed HEAD`.
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0
+- uses: JalenEvans/docsin@v0.1.0
+  with:
+    args: check --changed origin/main --format github
+```
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
+at your option.
