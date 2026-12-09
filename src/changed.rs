@@ -2,7 +2,7 @@
 //!
 //! Only read-only git commands run, with explicit arguments and no shell.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -11,11 +11,20 @@ use anyhow::{Context, anyhow, bail};
 
 use crate::{config, lock, templates};
 
+/// What changed since a ref's merge base.
+pub struct Changes {
+    /// Paths, relative to the repository root, that differ between the merge
+    /// base and the working tree.
+    pub files: BTreeSet<String>,
+    /// The merge base commit's full object name.
+    base: String,
+}
+
 /// Paths, relative to the repository root `root`, that differ between the
 /// merge base of `reference` and HEAD and the working tree: committed,
 /// staged, unstaged and deleted files (renames count as a deletion and an
 /// addition), plus untracked files that are not ignored.
-pub fn files(root: &Path, reference: &str) -> anyhow::Result<BTreeSet<String>> {
+pub fn files(root: &Path, reference: &str) -> anyhow::Result<Changes> {
     if !root.join(".git").exists() {
         bail!(
             "--changed needs a git repository, and `{}` is not in one",
@@ -84,17 +93,79 @@ pub fn files(root: &Path, reference: &str) -> anyhow::Result<BTreeSet<String>> {
         &[],
     )?;
     changed.extend(paths(succeeded(untracked, "git ls-files")?));
-    Ok(changed)
+    Ok(Changes {
+        files: changed,
+        base,
+    })
 }
 
-/// Whether `changed` includes docsin's own configuration (`docsin.toml`,
-/// `docsin.lock` or a project template), which can change the findings of
-/// any doc, so every doc should be checked.
-pub fn affects_every_doc(changed: &BTreeSet<String>) -> bool {
+/// Whether the changes include docsin's configuration (`docsin.toml` or a
+/// project template), which can change the findings of any doc, so every
+/// doc should be checked. `docsin.lock` is handled by [`lock_docs`].
+pub fn affects_every_doc(changes: &Changes) -> bool {
     let templates = format!("{}/", templates::PROJECT_DIR);
-    changed.iter().any(|path| {
-        path == config::FILE_NAME || path == lock::FILE_NAME || path.starts_with(&templates)
-    })
+    changes
+        .files
+        .iter()
+        .any(|path| path == config::FILE_NAME || path.starts_with(&templates))
+}
+
+/// The docs (relative to the repository root `root`) whose `docsin.lock`
+/// entries differ between the merge base and the working tree: entries
+/// added, removed, or with a different fingerprint. Empty when the lock did
+/// not change. `None` when the lock at the merge base cannot be read or
+/// parsed, so the caller should check every doc. A malformed working-tree
+/// lock is an error.
+pub fn lock_docs(root: &Path, changes: &Changes) -> anyhow::Result<Option<BTreeSet<String>>> {
+    if !changes.files.contains(lock::FILE_NAME) {
+        return Ok(Some(BTreeSet::new()));
+    }
+    let current = lock::load(root)?.unwrap_or_default();
+    let Some(old) = old_lock(root, &changes.base) else {
+        return Ok(None);
+    };
+    let (old, new) = (by_doc(old), by_doc(current));
+    let docs = old
+        .keys()
+        .chain(new.keys())
+        .filter(|doc| old.get(*doc) != new.get(*doc))
+        .cloned()
+        .collect();
+    Ok(Some(docs))
+}
+
+/// The lock's entries at commit `base`: empty when it had no lock, `None`
+/// when git fails or the lock does not parse.
+fn old_lock(root: &Path, base: &str) -> Option<Vec<lock::Entry>> {
+    let listed = git(
+        root,
+        &["ls-tree", "-z", "--name-only"],
+        &[base, "--", lock::FILE_NAME],
+    )
+    .ok()?;
+    if !listed.status.success() {
+        return None;
+    }
+    if listed.stdout.is_empty() {
+        return Some(Vec::new());
+    }
+    // `cat-file blob` gives the stored bytes, with no textconv or filters.
+    let object = format!("{base}:{}", lock::FILE_NAME);
+    let blob = git(root, &["cat-file", "blob"], &[&object]).ok()?;
+    if !blob.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(blob.stdout).ok()?;
+    lock::parse(&text, &object).ok()
+}
+
+/// Lock entries grouped by doc.
+fn by_doc(entries: Vec<lock::Entry>) -> BTreeMap<String, BTreeSet<lock::Entry>> {
+    let mut docs: BTreeMap<String, BTreeSet<lock::Entry>> = BTreeMap::new();
+    for entry in entries {
+        docs.entry(entry.doc.clone()).or_default().insert(entry);
+    }
+    docs
 }
 
 /// Environment variables that would point git at another repository, work

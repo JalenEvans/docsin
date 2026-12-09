@@ -63,13 +63,13 @@ fn assert_tool_error(cwd: &Path, args: &[&str]) {
 
 fn stale(path: &str, line: usize, symbol: &str, target: &str) -> String {
     format!(
-        "{path}:{line}:1: stale-reference `{symbol}` in `{target}` changed since it was accepted; review the doc and run `docsin accept`"
+        "{path}:{line}:1: stale-reference `{symbol}` in `{target}` changed since it was accepted; review `{path}` against it, then run `docsin accept {path}`"
     )
 }
 
 fn unlocked(path: &str, line: usize, symbol: &str, target: &str) -> String {
     format!(
-        "{path}:{line}:1: unlocked-reference reference `{symbol}` in `{target}` is not in docsin.lock; run `docsin accept`"
+        "{path}:{line}:1: unlocked-reference `{symbol}` in `{target}` is not in docsin.lock; review `{path}`, then run `docsin accept {path}`"
     )
 }
 
@@ -661,7 +661,7 @@ fn baseline_suppresses_staleness_findings() {
         &format!(
             "{{\"version\":1,\"findings\":[{{\"path\":\"a.md\",\"rule\":\"stale-reference\",\"message\":{}}}]}}\n",
             serde_json::to_string(
-                "`Svc.M` in `Svc.cs` changed since it was accepted; review the doc and run `docsin accept`"
+                "`Svc.M` in `Svc.cs` changed since it was accepted; review `a.md` against it, then run `docsin accept a.md`"
             )
             .unwrap()
         ),
@@ -701,6 +701,72 @@ fn lock_paths_are_boundary_relative_when_run_from_a_subdirectory() {
     assert_check(
         repo.path(),
         &[stale("docs/a.md", 1, "Svc.M", "docs/Svc.cs")],
+    );
+}
+
+fn git_repo() -> Option<TempDir> {
+    let repo = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(repo.path())
+        .status();
+    if init.is_ok_and(|status| status.success()) {
+        Some(repo)
+    } else {
+        eprintln!("skipped: git is not available");
+        None
+    }
+}
+
+/// The baseline stores boundary-relative messages, so a baselined stale
+/// reference stays suppressed from any directory, although the printed
+/// message names cwd-relative paths.
+#[test]
+fn baselined_staleness_is_suppressed_from_a_different_directory() {
+    let Some(repo) = git_repo() else { return };
+    write(repo.path(), "docs/Svc.cs", &class_with(METHOD));
+    write(repo.path(), "docs/a.md", "[l](Svc.cs#Svc.M)\n");
+    let docs = repo.path().join("docs");
+    accept_ok(&docs, &[]);
+    write(
+        repo.path(),
+        "docs/Svc.cs",
+        &class_with("public long M(int x, string y) { return x; }"),
+    );
+    assert_check(&docs, &[stale("a.md", 1, "Svc.M", "Svc.cs")]);
+    let (code, stdout, stderr) = docsin(&docs, &["baseline"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
+    assert_check(&docs, &[]);
+    assert_check(repo.path(), &[]);
+    write(repo.path(), "other/x.md", "text\n");
+    assert_check(&repo.path().join("other"), &[]);
+}
+
+#[test]
+fn staleness_messages_name_the_doc_relative_to_the_working_directory() {
+    let Some(repo) = git_repo() else { return };
+    write(repo.path(), "docs/Svc.cs", &class_with(METHOD));
+    write(repo.path(), "docs/a.md", "[l](Svc.cs#Svc.M)\n");
+    accept_ok(repo.path(), &[]);
+    write(
+        repo.path(),
+        "docs/Svc.cs",
+        &class_with("public long M(int x, string y) { return x; }"),
+    );
+    write(repo.path(), "docs/b.md", "[m](Svc.cs#Svc)\n");
+    let sub = repo.path().join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let (code, stdout, stderr) = docsin(&sub, &["check", "../docs/a.md"]);
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert_eq!(
+        stdout,
+        format!("{}\n", stale("../docs/a.md", 1, "Svc.M", "../docs/Svc.cs"))
+    );
+    let (code, stdout, stderr) = docsin(&sub, &["check", "../docs/b.md"]);
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert_eq!(
+        stdout,
+        format!("{}\n", unlocked("../docs/b.md", 1, "Svc", "../docs/Svc.cs"))
     );
 }
 

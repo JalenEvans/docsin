@@ -56,15 +56,18 @@ pub fn load(dir: &Path) -> anyhow::Result<Option<Vec<Entry>>> {
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err).with_context(|| format!("cannot read `{}`", path.display())),
     };
-    let invalid = || format!("invalid `{}`", path.display());
+    parse(&text, &path.display().to_string()).map(Some)
+}
+
+/// Parses lock text read from `source` (named in errors). Any malformed lock
+/// is an error.
+pub fn parse(text: &str, source: &str) -> anyhow::Result<Vec<Entry>> {
+    let invalid = || format!("invalid `{source}`");
     // Check the version before the schema, which may differ between versions.
-    let value: serde_json::Value = serde_json::from_str(&text).with_context(invalid)?;
+    let value: serde_json::Value = serde_json::from_str(text).with_context(invalid)?;
     let version = value.get("version");
     if let Some(version) = version.filter(|v| v.as_u64() != Some(VERSION.into())) {
-        bail!(
-            "unsupported lock version {version} in `{}` (expected {VERSION})",
-            path.display()
-        );
+        bail!("unsupported lock version {version} in `{source}` (expected {VERSION})");
     }
     let lock: LockFile = serde_json::from_value(value).with_context(invalid)?;
     if let Some(entry) = lock
@@ -73,12 +76,11 @@ pub fn load(dir: &Path) -> anyhow::Result<Option<Vec<Entry>>> {
         .find(|e| !is_fingerprint(&e.fingerprint))
     {
         bail!(
-            "invalid `{}`: fingerprint `{}` is not 64 lowercase hex digits",
-            path.display(),
+            "invalid `{source}`: fingerprint `{}` is not 64 lowercase hex digits",
             entry.fingerprint
         );
     }
-    Ok(Some(lock.references))
+    Ok(lock.references)
 }
 
 /// Writes `entries` as the lock in `dir`, sorted by doc, target, symbol and

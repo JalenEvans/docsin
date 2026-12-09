@@ -288,10 +288,19 @@ fn find(inputs: &Inputs, staleness: bool, changed: Option<&str>) -> anyhow::Resu
         None => None,
     };
     // A change to docsin's configuration can affect any doc: check them all.
-    if let Some(changed) = changed.filter(|set| !changed::affects_every_doc(set)) {
+    // A changed lock selects the docs whose entries changed, unless the old
+    // lock cannot be read.
+    let selection = match changed.filter(|changes| !changed::affects_every_doc(changes)) {
+        Some(changes) => changed::lock_docs(&boundary, &changes)?.map(|docs| (changes, docs)),
+        None => None,
+    };
+    if let Some((changes, lock_docs)) = selection {
+        let changed = &changes.files;
         let mut affected = BTreeMap::new();
         for (shown, path) in files {
-            let selected = changed.contains(&doc_path(&path))
+            let doc = doc_path(&path);
+            let selected = changed.contains(&doc)
+                || lock_docs.contains(&doc)
                 || checker
                     .link_targets(&path)?
                     .iter()

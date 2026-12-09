@@ -481,30 +481,170 @@ fn a_changed_config_triggers_a_full_check() {
     );
 }
 
-#[test]
-fn a_changed_lock_file_triggers_a_full_check() {
-    let Some(repo) = Repo::new() else { return };
-    repo.write("Svc.cs", "public class Svc { public void M() {} }\n");
-    repo.write("d.md", "[m](Svc.cs#Svc.M)\n");
-    let (code, _, stderr) = docsin(repo.path(), &["accept"]);
-    assert_eq!(code, Some(0), "accept failed, stderr: {stderr}");
-    repo.branch_off();
-    assert_findings(repo.check(&[]), &[]);
-    assert_findings(repo.check(&["--changed", "main"]), &[]);
-
-    let lock_path = repo.path().join("docsin.lock");
-    let mut lock: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
-    lock["references"][0]["fingerprint"] = "0".repeat(64).into();
-    fs::write(
-        &lock_path,
-        format!("{}\n", serde_json::to_string_pretty(&lock).unwrap()),
+fn stale(doc: &str, line: usize, symbol: &str, target: &str) -> String {
+    format!(
+        "{doc}:{line}:1: stale-reference `{symbol}` in `{target}` changed since it was accepted; review `{doc}` against it, then run `docsin accept {doc}`"
     )
-    .unwrap();
-    repo.commit_all("tamper with the lock");
+}
+
+fn unlocked(doc: &str, line: usize, symbol: &str, target: &str) -> String {
+    format!(
+        "{doc}:{line}:1: unlocked-reference `{symbol}` in `{target}` is not in docsin.lock; review `{doc}`, then run `docsin accept {doc}`"
+    )
+}
+
+impl Repo {
+    #[track_caller]
+    fn accept(&self, args: &[&str]) {
+        let mut full = vec!["accept"];
+        full.extend_from_slice(args);
+        let (code, _, stderr) = docsin(self.path(), &full);
+        assert_eq!(code, Some(0), "accept {args:?} failed, stderr: {stderr}");
+    }
+
+    /// Sets the fingerprint of the lock entry for `doc` to 64 zeros.
+    fn tamper_lock_entry(&self, doc: &str) {
+        let lock_path = self.path().join("docsin.lock");
+        let mut lock: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        let entry = lock["references"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e["doc"] == doc)
+            .expect("no lock entry for doc");
+        entry["fingerprint"] = "0".repeat(64).into();
+        fs::write(
+            &lock_path,
+            format!("{}\n", serde_json::to_string_pretty(&lock).unwrap()),
+        )
+        .unwrap();
+    }
+}
+
+const SVC: &str = "public class Svc { public void M() {} public void N() {} }\n";
+
+/// main: Svc.cs, a.md and b.md each referencing `Svc.M` (b.md also has a
+/// broken link), unrelated.md broken; everything accepted and committed.
+fn locked_repo() -> Option<Repo> {
+    let repo = Repo::new()?;
+    repo.write("Svc.cs", SVC);
+    repo.write("a.md", "[m](Svc.cs#Svc.M)\n");
+    repo.write("b.md", "[m](Svc.cs#Svc.M)\n[x](gone)\n");
+    repo.write("unrelated.md", BROKEN);
+    repo.accept(&[]);
+    repo.branch_off();
+    Some(repo)
+}
+
+#[test]
+fn accepting_one_doc_on_the_branch_does_not_select_unrelated_docs() {
+    let Some(repo) = locked_repo() else { return };
+    assert_findings(repo.check(&["--changed", "main"]), &[]);
+    repo.write("a.md", "[m](Svc.cs#Svc.M)\n[n](Svc.cs#Svc.N)\n");
+    repo.accept(&["a.md"]);
+    repo.commit_all("accept a.md");
+    // Only a.md is selected; b.md and unrelated.md are broken but untouched.
+    assert_findings(repo.check(&["--changed", "main"]), &[]);
+    assert_findings(
+        repo.check(&[]),
+        &[
+            "b.md:2:1: missing-target link target `gone` does not exist".to_owned(),
+            broken("unrelated.md"),
+        ],
+    );
+}
+
+#[test]
+fn editing_one_docs_lock_entry_selects_only_that_doc() {
+    let Some(repo) = locked_repo() else { return };
+    repo.tamper_lock_entry("b.md");
+    repo.commit_all("tamper with b.md's entry");
     assert_findings(
         repo.check(&["--changed", "main"]),
-        &["d.md:1:1: stale-reference `Svc.M` in `Svc.cs` changed since it was accepted; review the doc and run `docsin accept`".to_owned()],
+        &[
+            stale("b.md", 1, "Svc.M", "Svc.cs"),
+            "b.md:2:1: missing-target link target `gone` does not exist".to_owned(),
+        ],
+    );
+}
+
+#[test]
+fn a_new_reference_in_a_changed_doc_is_unlocked_with_the_new_wording() {
+    let Some(repo) = locked_repo() else { return };
+    repo.write("a.md", "[m](Svc.cs#Svc.M)\n[n](Svc.cs#Svc.N)\n");
+    repo.commit_all("link N without accepting");
+    assert_findings(
+        repo.check(&["--changed", "main"]),
+        &[unlocked("a.md", 2, "Svc.N", "Svc.cs")],
+    );
+}
+
+#[test]
+fn a_changed_lock_entry_selects_its_doc_from_a_subdirectory() {
+    let Some(repo) = Repo::new() else { return };
+    repo.write("docs/Svc.cs", SVC);
+    repo.write("docs/d.md", "[m](Svc.cs#Svc.M)\n");
+    repo.write("docs/other.md", BROKEN);
+    repo.accept(&[]);
+    repo.branch_off();
+    repo.tamper_lock_entry("docs/d.md");
+    repo.commit_all("tamper");
+    let docs = repo.path().join("docs");
+    assert_findings(
+        repo.check_in(&docs, &["--changed", "main"]),
+        &[stale("d.md", 1, "Svc.M", "Svc.cs")],
+    );
+}
+
+#[test]
+fn a_lock_created_on_the_branch_selects_docs_with_entries() {
+    let Some(repo) = Repo::new() else { return };
+    repo.write("Svc.cs", SVC);
+    repo.write("d.md", "[m](Svc.cs#Svc.M)\n[x](gone)\n");
+    repo.write("e.md", BROKEN);
+    repo.branch_off();
+    assert_findings(repo.check(&["--changed", "main"]), &[]);
+    repo.accept(&[]);
+    repo.commit_all("create the lock");
+    assert_findings(
+        repo.check(&["--changed", "main"]),
+        &["d.md:2:1: missing-target link target `gone` does not exist".to_owned()],
+    );
+}
+
+#[test]
+fn a_deleted_lock_selects_docs_that_had_entries() {
+    let Some(repo) = Repo::new() else { return };
+    repo.write("Svc.cs", SVC);
+    repo.write("d.md", "[m](Svc.cs#Svc.M)\n[x](gone)\n");
+    repo.write("e.md", BROKEN);
+    repo.accept(&[]);
+    repo.branch_off();
+    fs::remove_file(repo.path().join("docsin.lock")).unwrap();
+    assert_findings(
+        repo.check(&["--changed", "main"]),
+        &["d.md:2:1: missing-target link target `gone` does not exist".to_owned()],
+    );
+}
+
+#[test]
+fn an_unparseable_lock_at_the_merge_base_falls_back_to_a_full_check() {
+    let Some(repo) = Repo::new() else { return };
+    repo.write("Svc.cs", SVC);
+    repo.write("d.md", "[m](Svc.cs#Svc.M)\n[x](gone)\n");
+    repo.write("e.md", BROKEN);
+    repo.write("docsin.lock", "{not json");
+    repo.branch_off();
+    fs::remove_file(repo.path().join("docsin.lock")).unwrap();
+    repo.accept(&[]);
+    repo.commit_all("replace the broken lock");
+    assert_findings(
+        repo.check(&["--changed", "main"]),
+        &[
+            "d.md:2:1: missing-target link target `gone` does not exist".to_owned(),
+            broken("e.md"),
+        ],
     );
 }
 

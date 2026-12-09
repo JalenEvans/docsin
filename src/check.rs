@@ -359,21 +359,24 @@ impl Checker {
                 None => Some((
                     "unlocked-reference",
                     Message::default()
-                        .text(format!("reference `{symbol}` in `"))
+                        .text(format!("`{symbol}` in `"))
                         .path(target.clone())
-                        .text(format!(
-                            "` is not in {}; run `docsin accept`",
-                            lock::FILE_NAME
-                        )),
+                        .text(format!("` is not in {}; review `", lock::FILE_NAME))
+                        .path(file.to_path_buf())
+                        .text("`, then run `docsin accept ")
+                        .path(file.to_path_buf())
+                        .text("`"),
                 )),
                 Some(accepted) if *accepted != reference.fingerprint => Some((
                     "stale-reference",
                     Message::default()
                         .text(format!("`{symbol}` in `"))
                         .path(target.clone())
-                        .text(
-                            "` changed since it was accepted; review the doc and run `docsin accept`",
-                        ),
+                        .text("` changed since it was accepted; review `")
+                        .path(file.to_path_buf())
+                        .text("` against it, then run `docsin accept ")
+                        .path(file.to_path_buf())
+                        .text("`"),
                 )),
                 Some(_) => None,
             }
