@@ -47,9 +47,29 @@ Open a pull request. CI must pass, and docs must pass `cargo run -- check` and
 
 ## Releases
 
-The release workflow refuses a version whose `CHANGELOG.md` heading is still
-`Unreleased`. Date the heading (for example `## [0.1.0] - 2026-12-10`) before
-tagging.
+Releases run from one button in GitHub Actions; there is no tag to push.
+
+1. Bump `version` in `Cargo.toml`, and in `CHANGELOG.md` move the Unreleased
+   entries under a dated `## [X.Y.Z] - YYYY-MM-DD` heading. Merge to `main`.
+2. Wait for all 6 CI checks to pass on that commit.
+3. Open Actions → Release → Run workflow on `main`. Tick `dry_run` first if
+   you like: it builds and drafts the release, then deletes the draft, and
+   publishes nothing.
+4. The workflow checks that the version is higher than the newest tag, the tag
+   does not exist, the changelog heading is dated, CI is green, and a crates.io
+   publish dry run succeeds. It then builds the 5 platforms and drafts the
+   release with notes (install, upgrade, changes, contributors). It publishes
+   to crates.io through trusted publishing, then publishes the GitHub release,
+   which creates the `vX.Y.Z` tag.
+5. If any step fails, only the draft is deleted. Fix the problem and run it
+   again. A version already on crates.io is skipped, so a run that failed after
+   publishing to crates.io finishes the GitHub release.
+
+Pre-release versions (such as `0.3.0-rc.1`) are not supported yet.
+
+One-time setup: a GitHub environment named `release`, and a crates.io trusted
+publisher for `m3w-dev/docsin` with workflow `release.yml` and environment
+`release`.
 
 ## License
 

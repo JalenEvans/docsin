@@ -1,17 +1,44 @@
 name: Release
 
-# Pushing a `v*` tag builds release binaries and attaches them to a GitHub Release.
-# Publishing to crates.io is a manual step (`cargo publish`), not done here.
+# One-button release: run this workflow manually on `main` (Actions > Release >
+# Run workflow). The version comes from Cargo.toml. Order of effects:
+#   verify -> build -> notes -> draft (GitHub draft release, no tag yet)
+#   -> crates (cargo publish via trusted publishing) -> publish (un-draft,
+#   which creates the tag). Nothing public or irreversible happens before every
+#   earlier job has succeeded. `dry_run` stops after creating and deleting the
+#   draft; its build artifacts stay downloadable from the workflow run. On
+#   failure or cancellation, `cleanup` deletes the draft (never a published
+#   release, never a crates.io yank).
+#
+# Setup required in the repository: an Actions environment named `release`,
+# and a crates.io trusted publisher for docsin pointing at this workflow
+# (`release.yml`) and environment `release`.
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and draft everything, then delete the draft (no tag, no crates.io publish)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
+  # CI job names (check runs) that must have succeeded on the released commit.
+  REQUIRED_CHECKS: |-
+    fmt / clippy / test (ubuntu-latest)
+    fmt / clippy / test (macos-latest)
+    fmt / clippy / test (windows-latest)
+    MSRV build (1.94)
+    cargo-deny
+    docsin checks its own docs
 
 # Third-party actions are pinned to full commit SHAs (first-party actions/* use
 # major tags). dtolnay/rust-toolchain has no version tags: the pinned `master`
@@ -19,31 +46,104 @@ env:
 
 jobs:
   verify:
-    name: verify tag matches Cargo.toml
+    name: verify release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      previous_tag: ${{ steps.version.outputs.previous_tag }}
     steps:
+      - name: Require main
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases run only from main (got $GITHUB_REF)"
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Compare tag with crate version
-        env:
-          TAG: ${{ github.ref_name }}
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - name: Version, tags and changelog
+        id: version
         run: |
           set -euo pipefail
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "docsin") | .version')
-          if [[ "$TAG" != "v$version" ]]; then
-            echo "::error::Tag '$TAG' does not match Cargo.toml version 'v$version'"
+          tag="v$version"
+          echo "Cargo.toml version: $version"
+
+          if [[ "$version" == *-* ]]; then
+            echo "::error::Pre-release versions aren't supported by this workflow yet: sort -V orders 0.3.0-rc.1 after 0.3.0 (got $version)"
             exit 1
           fi
-          echo "Tag $TAG matches Cargo.toml version $version"
 
-          # CHANGELOG.md must have a dated heading for exactly this version.
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            echo "::error::Tag $tag already exists; bump the version in Cargo.toml"
+            exit 1
+          fi
+
+          previous_tag=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+          if [[ -n "$previous_tag" ]]; then
+            highest=$(printf '%s\n%s\n' "${previous_tag#v}" "$version" | sort -V | tail -n 1)
+            if [[ "$highest" != "$version" || "${previous_tag#v}" == "$version" ]]; then
+              echo "::error::Version $version is not greater than the latest tag $previous_tag"
+              exit 1
+            fi
+            echo "Previous release: $previous_tag"
+          else
+            echo "No previous v* tag: first release"
+          fi
+
           escaped=$(printf '%s' "$version" | sed 's/[.+]/\\&/g')
           if ! grep -Eq "^## \[${escaped}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no dated '## [$version] - YYYY-MM-DD' heading"
             exit 1
           fi
-          echo "CHANGELOG.md has a dated heading for $version"
+
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "previous_tag=$previous_tag"
+          } >> "$GITHUB_OUTPUT"
+      - name: Require green CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Latest check run per name on this commit (re-runs replace earlier ones).
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+            --jq '.check_runs[] | [.id, .name, .status, (.conclusion // "")] | @tsv' \
+            | sort -t $'\t' -k1,1n \
+            | awk -F '\t' '{ latest[$2] = $3 "\t" $4 } END { for (n in latest) print n "\t" latest[n] }')
+          failed=0
+          while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            line=$(printf '%s\n' "$runs" | awk -F '\t' -v n="$name" '$1 == n { print; exit }')
+            if [[ -z "$line" ]]; then
+              echo "::error::CI check '$name' has not run on $GITHUB_SHA; wait for CI and re-run this workflow"
+              failed=1
+              continue
+            fi
+            status=$(printf '%s' "$line" | cut -f2)
+            conclusion=$(printf '%s' "$line" | cut -f3)
+            if [[ "$status" != completed ]]; then
+              echo "::error::CI check '$name' is still $status; wait for CI to finish and re-run this workflow"
+              failed=1
+            elif [[ "$conclusion" != success ]]; then
+              echo "::error::CI check '$name' concluded $conclusion"
+              failed=1
+            else
+              echo "ok  $name"
+            fi
+          done <<< "$REQUIRED_CHECKS"
+          exit "$failed"
+      - name: cargo publish --dry-run
+        run: cargo publish --dry-run --locked
 
   build:
     name: build ${{ matrix.target }}
@@ -69,11 +169,14 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
       - name: Package
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.verify.outputs.tag }}
           TARGET: ${{ matrix.target }}
           ARCHIVE: ${{ matrix.archive }}
           EXE: ${{ matrix.exe }}
@@ -108,20 +211,52 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  release:
-    name: publish GitHub Release
-    needs: build
+  notes:
+    name: release notes
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          PREVIOUS_TAG: ${{ needs.verify.outputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          args=("$VERSION" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY")
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            args+=(--previous-tag "$PREVIOUS_TAG")
+          fi
+          bash scripts/release-notes.sh "${args[@]}" > release-notes.md
+          cat release-notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  draft:
+    name: draft GitHub release
+    needs: [verify, notes]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: docsin-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: notes
       - name: Combine checksums
         working-directory: dist
         run: |
@@ -130,14 +265,132 @@ jobs:
           rm ./*.sha256
           cat SHA256SUMS
           sha256sum --check SHA256SUMS
-      - name: Generate release notes
+          test "$(ls ./*.tar.gz ./*.zip | wc -l)" -eq 5
+      - name: Create draft release
         env:
-          TAG: ${{ github.ref_name }}
-        run: bash scripts/release-notes.sh "${TAG#v}" > release-notes.md
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # A draft left by an earlier, interrupted run is replaced; a published
+          # release with this tag cannot exist (verify checked the tag).
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [[ "$is_draft" != true ]]; then
+              echo "::error::A published release $TAG already exists"
+              exit 1
+            fi
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" --draft \
+            --title "docsin $TAG" --target "$GITHUB_SHA" \
+            --notes-file notes/release-notes.md dist/*
+          gh release view "$TAG" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets | length)"'
+      - name: Dry run - delete the draft
+        if: ${{ inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release delete "$TAG" --yes
+          echo "Dry run complete: draft $TAG created and deleted; nothing was published."
+
+  crates:
+    name: publish to crates.io
+    needs: [verify, draft]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
         with:
-          body_path: release-notes.md
-          files: dist/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          persist-credentials: false
+      - name: Already published?
+        id: exists
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -A 'docsin-release-workflow' \
+            "https://crates.io/api/v1/crates/docsin/$VERSION")
+          case "$code" in
+            200) echo "docsin $VERSION is already on crates.io; skipping publish"; echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unexpected crates.io response $code"; exit 1 ;;
+          esac
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        if: steps.exists.outputs.published == 'false'
+        with:
+          toolchain: stable
+      - name: Authenticate with crates.io (trusted publishing)
+        id: auth
+        if: steps.exists.outputs.published == 'false'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # --no-verify: no build here, so dependency build scripts never run with
+      # CARGO_REGISTRY_TOKEN in the environment. The verify job's
+      # `cargo publish --dry-run --locked` on this same commit is the
+      # verification build.
+      - name: cargo publish
+        if: steps.exists.outputs.published == 'false'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked --no-verify
+
+  publish:
+    name: publish GitHub release
+    needs: [verify, crates]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Un-draft the release (creates the tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --latest
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '"tag \(.ref) -> \(.object.sha)"'
+          sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $TAG points at $sha, expected $GITHUB_SHA"
+            exit 1
+          fi
+          echo "Released $TAG at $GITHUB_SHA"
+
+  cleanup:
+    name: delete draft on failure or cancellation
+    needs: [verify, build, notes, draft, crates, publish]
+    if: ${{ failure() || cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete draft release (never a published one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAG" ]]; then
+            echo "verify did not produce a tag; nothing to clean up"
+            exit 0
+          fi
+          if ! is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            echo "No release $TAG; nothing to clean up"
+            exit 0
+          fi
+          if [[ "$is_draft" == true ]]; then
+            gh release delete "$TAG" --yes
+            echo "Deleted draft release $TAG"
+          else
+            echo "::warning::Release $TAG is published; leaving it in place"
+          fi

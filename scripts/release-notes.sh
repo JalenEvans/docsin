@@ -1,19 +1,53 @@
 #!/usr/bin/env bash
 # Prints GitHub Release notes for a docsin version as Markdown on stdout:
-# install instructions plus that version's section of CHANGELOG.md.
-# Usage: scripts/release-notes.sh <version>   (e.g. 0.2.0, without the leading v)
-# No network access. Exits 1 if CHANGELOG.md has no section for the version.
+# Install, Upgrade, Changes (that version's CHANGELOG.md section), Contributors
+# and a Full Changelog link.
+#
+# Usage:
+#   scripts/release-notes.sh <version> [options]      (version without the leading v)
+#
+# Options:
+#   --previous-tag TAG       Previous release tag (e.g. v0.1.0). Omit for the first release.
+#   --target REF             Commit SHA or ref the release is built from (default: v<version>).
+#   --repo OWNER/NAME        GitHub repository (default: m3w-dev/docsin).
+#   --no-contributors        Skip the Contributors section (no network, no gh needed).
+#   --contributors-file FILE Read contributors from FILE (one login or name per line,
+#                            logins prefixed with @) instead of querying GitHub.
+#
+# The Contributors section uses `gh api` (needs `gh` and a token, e.g. GH_TOKEN).
+# Everything else is offline. Exits 1 if CHANGELOG.md has no section for the version.
 set -euo pipefail
 
-if [[ $# -ne 1 || -z "$1" ]]; then
-  echo "usage: $0 <version>" >&2
+usage() {
+  sed -n '6,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
-fi
+}
+
+[[ $# -ge 1 && -n "$1" && "$1" != -* ]] || usage
 version="${1#v}"
+shift
 tag="v${version}"
+previous_tag=""
+target=""
+repo="m3w-dev/docsin"
+contributors_mode="github"
+contributors_file=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --previous-tag) [[ $# -ge 2 ]] || usage; previous_tag="$2"; shift 2 ;;
+    --target) [[ $# -ge 2 ]] || usage; target="$2"; shift 2 ;;
+    --repo) [[ $# -ge 2 ]] || usage; repo="$2"; shift 2 ;;
+    --no-contributors) contributors_mode="none"; shift ;;
+    --contributors-file) [[ $# -ge 2 ]] || usage; contributors_mode="file"; contributors_file="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+target="${target:-$tag}"
+
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 changelog="${root}/CHANGELOG.md"
-base="https://github.com/m3w-dev/docsin/releases/download/${tag}"
+base="https://github.com/${repo}/releases/download/${tag}"
 
 if [[ ! -f "$changelog" ]]; then
   echo "error: ${changelog} not found" >&2
@@ -37,6 +71,33 @@ changes="$(
 
 # Trim leading and trailing blank lines.
 changes="$(printf '%s\n' "$changes" | awk 'NF { started = 1 } started { lines[++n] = $0 } END { while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--; for (i = 1; i <= n; i++) print lines[i] }')"
+
+# Contributors: unique commit-author logins (author name when there is no
+# linked GitHub account), bots excluded, sorted, one per line.
+contributors() {
+  local raw
+  case "$contributors_mode" in
+    none) return 0 ;;
+    file) raw="$(cat "$contributors_file")" ;;
+    github)
+      if ! command -v gh > /dev/null 2>&1; then
+        echo "error: gh is required for the Contributors section (or pass --no-contributors)" >&2
+        return 1
+      fi
+      local jq_entry='if .author.login then "@" + .author.login else .commit.author.name end'
+      if [[ -n "$previous_tag" ]]; then
+        raw="$(gh api --paginate "repos/${repo}/compare/${previous_tag}...${target}?per_page=100" \
+          --jq ".commits[] | ${jq_entry}")"
+      else
+        raw="$(gh api --paginate "repos/${repo}/commits?sha=${target}&per_page=100" \
+          --jq ".[] | ${jq_entry}")"
+      fi
+      ;;
+  esac
+  printf '%s\n' "$raw" | awk 'NF' | grep -v '\[bot\]$' | LC_ALL=C sort -u || true
+}
+
+people="$(contributors)"
 
 linux_x64="docsin-${tag}-x86_64-unknown-linux-gnu.tar.gz"
 
@@ -92,7 +153,37 @@ cargo install docsin --locked --version ${version}
 - uses: m3w-dev/docsin@${tag}
 \`\`\`
 
-## Changes
+## Upgrade
 
-${changes}
+- **Prebuilt binary:** download the new archive as above and replace your existing \`docsin\` binary.
+- **Cargo:** \`cargo install docsin --locked --force\` (or \`--version ${version}\` to pin this release).
 EOF
+
+# The backticks below are literal Markdown, not command substitution.
+# shellcheck disable=SC2016
+if [[ -n "$previous_tag" ]]; then
+  printf -- '- **GitHub Action:** bump `m3w-dev/docsin@%s` to `m3w-dev/docsin@%s`.\n' "$previous_tag" "$tag"
+else
+  printf -- '- **GitHub Action:** use `m3w-dev/docsin@%s`.\n' "$tag"
+fi
+if printf '%s\n' "$changes" | grep -q '^### Changed'; then
+  printf -- '- Review the **Changed** section below before upgrading: it lists behavior that differs from earlier releases.\n'
+fi
+
+printf '\n## Changes\n\n%s\n' "$changes"
+
+if [[ "$contributors_mode" != none ]]; then
+  printf '\n## Contributors\n\n'
+  if [[ -n "$people" ]]; then
+    printf '%s\n' "$people" | sed 's/^/- /'
+  else
+    printf -- '- (none found)\n'
+  fi
+fi
+
+printf '\n## Full Changelog\n\n'
+if [[ -n "$previous_tag" ]]; then
+  printf 'https://github.com/%s/compare/%s...%s\n' "$repo" "$previous_tag" "$tag"
+else
+  printf 'https://github.com/%s/commits/%s\n' "$repo" "$tag"
+fi
