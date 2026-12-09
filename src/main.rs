@@ -6,6 +6,7 @@ mod config;
 mod discover;
 mod format;
 mod frontmatter;
+mod init;
 mod lang;
 mod lock;
 mod markdown;
@@ -128,6 +129,14 @@ enum Command {
         #[arg(long, value_name = "KEY=VALUE", value_parser = key_value)]
         set: Vec<(String, String)>,
     },
+    /// Write a starter docsin.toml and report what docsin finds
+    ///
+    /// Writes docsin.toml at the repository root (or the current directory
+    /// outside a repository) with every setting at its default and
+    /// explained, then reports the Markdown files found, the files typed by
+    /// convention, the number of findings, and what to do next. An existing
+    /// docsin.toml is never replaced.
+    Init,
 }
 
 /// What to check; shared by `check` and `baseline`.
@@ -241,6 +250,15 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             Ok(EXIT_CLEAN)
         }
         Command::Fmt { inputs, check } => format_files(&inputs, check),
+        Command::Init => {
+            let report = init::run()?;
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(report.as_bytes())
+                .and_then(|()| stdout.flush())
+                .context("cannot write output")?;
+            Ok(EXIT_CLEAN)
+        }
         Command::New {
             doc_type,
             path,
@@ -261,6 +279,8 @@ struct Run {
     docs: HashSet<String>,
     /// Every resolved code reference in the checked docs.
     references: Vec<lock::Entry>,
+    /// The typed checked docs: boundary-relative path, type and its source.
+    typed: Vec<(String, String, types::Source)>,
 }
 
 /// Discovers and checks the files `inputs` select. With `staleness`, code
@@ -332,11 +352,13 @@ fn find(inputs: &Inputs, staleness: bool, changed: Option<&str>) -> anyhow::Resu
                 b.message.as_bytes(),
             ))
     });
+    let (references, typed) = checker.into_results();
     Ok(Run {
         boundary,
         findings,
         docs,
-        references: checker.into_references(),
+        references,
+        typed,
     })
 }
 
@@ -433,18 +455,8 @@ fn new_doc(doc_type: &str, path: &Path, set: Vec<(String, String)>) -> anyhow::R
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create `{}`", parent.display()))?;
     }
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .with_context(|| format!("cannot create `{}`", path.display()))?;
-    let written = file.write_all(content.as_bytes());
-    drop(file);
-    if written.is_err() {
-        // Do not leave a partial doc behind.
-        let _ = fs::remove_file(path);
-    }
-    written.with_context(|| format!("cannot write `{}`", path.display()))
+    atomic::create_new(path, content.as_bytes())
+        .with_context(|| format!("cannot create `{}`", path.display()))
 }
 
 /// Parses a `--set` value of the form `key=value`.

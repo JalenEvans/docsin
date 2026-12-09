@@ -64,15 +64,26 @@ impl TypeMap {
     /// The type for the doc at `path` (relative to the boundary, with `/`
     /// separators): the last matching `[types]` pattern's, or else a
     /// conventional default's. A `none` match leaves the doc untyped.
-    pub fn type_for(&self, path: &str) -> Option<&str> {
+    /// Also says whether the type came from a conventional default.
+    pub fn type_for(&self, path: &str) -> Option<(&str, Source)> {
         if let Some((_, doc_type)) = self.mapped.iter().rev().find(|(m, _)| m.is_match(path)) {
-            return doc_type.as_deref();
+            return doc_type.as_deref().map(|t| (t, Source::Mapped));
         }
         self.defaults
             .iter()
             .find(|(m, _)| m.is_match(path))
-            .map(|(_, doc_type)| doc_type.as_str())
+            .map(|(_, doc_type)| (doc_type.as_str(), Source::Convention))
     }
+}
+
+/// Where a doc's type came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    FrontMatter,
+    /// The `[types]` table.
+    Mapped,
+    /// A conventional default, such as `README.md` as a readme.
+    Convention,
 }
 
 /// An anchored, case-sensitive glob over `/`-separated paths: `*` stays

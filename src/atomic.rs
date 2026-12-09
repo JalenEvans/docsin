@@ -46,6 +46,19 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+/// Creates `path` with `contents`, failing with `AlreadyExists` (and touching
+/// nothing) if it exists, even if another process creates it at the same
+/// moment. If writing fails, the partly written file is removed.
+pub fn create_new(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let result = file.write_all(contents).and_then(|()| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
 /// Gives `temp` the permissions of `path`, if `path` exists.
 fn keep_permissions(path: &Path, temp: &Path) -> io::Result<()> {
     match fs::metadata(path) {

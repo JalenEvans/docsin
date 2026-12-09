@@ -15,7 +15,7 @@ use crate::lang::{self, Language, SymbolIndex};
 use crate::lock::{self, Mode};
 use crate::markdown::{self, Document, Link};
 use crate::templates::Templates;
-use crate::types::{self, TypeMap};
+use crate::types::{self, Source, TypeMap};
 use crate::{paths, slug, structure};
 
 /// A code reference suffix selecting a symbol's body; it resolves like the
@@ -86,6 +86,8 @@ pub struct Checker {
     lock: Option<HashMap<LockKey, String>>,
     /// Every resolved code reference, as a lock entry.
     references: Vec<lock::Entry>,
+    /// Every typed doc checked: boundary-relative path, type and its source.
+    typed: Vec<(String, String, Source)>,
 }
 
 type LockKey = (String, String, String, Mode);
@@ -127,6 +129,7 @@ impl Checker {
             symbols: HashMap::new(),
             lock,
             references: Vec::new(),
+            typed: Vec::new(),
         }
     }
 
@@ -154,14 +157,18 @@ impl Checker {
         // boundary get no type from paths, which are relative to it.
         let doc_type = match front.and_then(|front| front.doc_type) {
             Some(doc_type) if doc_type.name == types::NONE => None,
-            Some(doc_type) => Some((doc_type.name, doc_type.offset)),
+            Some(doc_type) => Some((doc_type.name, doc_type.offset, Source::FrontMatter)),
             None if outside(&boundary_path) => None,
             None => self
                 .types
                 .type_for(&boundary_path)
-                .map(|name| (name.to_owned(), 0)),
+                .map(|(name, source)| (name.to_owned(), 0, source)),
         };
-        if let Some((name, offset)) = doc_type {
+        if let Some((name, _, source)) = &doc_type {
+            self.typed
+                .push((boundary_path.clone(), name.clone(), *source));
+        }
+        if let Some((name, offset, _)) = doc_type {
             match self.templates.get(&name) {
                 Some(template) => {
                     for issue in structure::check(template, &doc, source.len()) {
@@ -385,9 +392,10 @@ impl Checker {
         Ok(finding)
     }
 
-    /// The resolved code references seen so far, for `docsin accept`.
-    pub fn into_references(self) -> Vec<lock::Entry> {
-        self.references
+    /// The resolved code references seen so far, for `docsin accept`, and
+    /// the typed docs checked (path, type, source).
+    pub fn into_results(self) -> (Vec<lock::Entry>, Vec<(String, String, Source)>) {
+        (self.references, self.typed)
     }
 
     /// The text and symbols of the source file at `path`, indexed once per
