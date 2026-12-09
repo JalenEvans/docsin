@@ -161,10 +161,11 @@ type: how-to
 ---
 ```
 
-Built-in types are `tutorial`, `how-to`, `reference`, `explanation`, `readme`
-and `adr`. A template is a Markdown file whose headings are the sections a doc
-of that type must contain, in order and at the same level. Add your own, or
-override a built-in, in `.docsin/templates/` at the repository root.
+Built-in types are `tutorial`, `how-to`, `reference`, `explanation`, `readme`,
+`adr`, `architecture` and `contributing`. A template is a Markdown file whose
+headings are the sections a doc of that type must contain, in order and at the
+same level. Add your own, or override a built-in, in `.docsin/templates/` at
+the repository root.
 
 Heading markers adjust a template:
 
@@ -176,6 +177,41 @@ Heading markers adjust a template:
 
 A document that starts with a `---` rule is treated as front matter. If the
 front matter is never closed, docsin runs no structure checks on that doc.
+
+### How a doc gets its type
+
+The first match wins, in this order:
+
+1. The front matter `type:`. `type: none` opts the doc out.
+2. A `[types]` entry in `docsin.toml`, mapping a glob to a type or `"none"`.
+   Patterns are full paths from the repository root (or the current directory
+   outside a repository). `*` stays within one folder, `**` crosses folders
+   (and can match zero of them, so `**/README.md` includes the root README),
+   and the last matching entry wins. A `"none"` match leaves the doc untyped
+   without falling back to the defaults. Docs outside that root are never
+   typed by path, though front matter still applies.
+3. A conventional default: root `README.md` is `readme`, root
+   `CONTRIBUTING.md` is `contributing`, root `ARCHITECTURE.md` is
+   `architecture`, and `docs/adr/*.md` and `doc/adr/*.md` are `adr`.
+4. Otherwise the doc is untyped and gets no structure checks.
+
+```toml
+conventions = false
+
+[types]
+"docs/**/*.md" = "explanation"
+"docs/guides/*.md" = "how-to"
+"docs/drafts/**" = "none"
+```
+
+List general patterns before specific ones. `[types]` patterns use glob
+semantics, unlike `exclude`, which uses `.gitignore` semantics.
+`conventions = false` turns the defaults off.
+
+If the defaults flag files you already have, run `docsin baseline`, map those
+files to `"none"`, or set `conventions = false`. An unknown type in `[types]`
+or an invalid pattern is a tool error (exit 2); an unknown front matter `type:`
+is reported as an `unknown-type` finding.
 
 ## Code references
 

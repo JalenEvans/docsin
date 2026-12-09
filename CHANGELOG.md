@@ -18,6 +18,10 @@ First release.
 - Doc templates selected by front matter `type:`, with built-in types
   (tutorial, how-to, reference, explanation, readme, adr), project templates in
   `.docsin/templates/`, and `docsin new` to create a doc from a template.
+- `architecture` and `contributing` templates.
+- Path-based doc types with `[types]` in `docsin.toml`.
+- Conventional default types (root `README.md`, `CONTRIBUTING.md`,
+  `ARCHITECTURE.md` and ADR folders), disabled with `conventions = false`.
 - `docsin fmt` (rumdl 0.3.4) with `--check`, reading `.rumdl.toml`.
 - C# code references (`File.cs#Type.Member`, with `?body`), reported as
   `missing-symbol` when the symbol is not found.
