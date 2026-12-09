@@ -1,7 +1,9 @@
+mod atomic;
 mod baseline;
 mod check;
 mod config;
 mod discover;
+mod format;
 mod frontmatter;
 mod markdown;
 mod paths;
@@ -19,6 +21,7 @@ use anyhow::{Context, anyhow};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use check::{Checker, Finding};
+use format::{DocumentPath, Formatter};
 use templates::Templates;
 
 /// No findings.
@@ -62,6 +65,20 @@ enum Command {
     Baseline {
         #[command(flatten)]
         inputs: Inputs,
+    },
+    /// Format Markdown files in place
+    ///
+    /// Applies rumdl's fixable rules to the same files `check` would check.
+    /// Only `.rumdl.toml` at the repository root (or the current directory
+    /// outside a repository) is read for rumdl settings; without it rumdl's
+    /// defaults apply. Front matter is kept as written.
+    Fmt {
+        #[command(flatten)]
+        inputs: Inputs,
+
+        /// Write nothing; list the files that would change and exit 1 if any
+        #[arg(long)]
+        check: bool,
     },
     /// Create a doc from the template for a type
     ///
@@ -185,6 +202,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             baseline::write(&boundary, &findings)?;
             Ok(EXIT_CLEAN)
         }
+        Command::Fmt { inputs, check } => format_files(&inputs, check),
         Command::New {
             doc_type,
             path,
@@ -226,6 +244,58 @@ fn find(inputs: &Inputs) -> anyhow::Result<(PathBuf, Vec<Finding>)> {
             ))
     });
     Ok((boundary, findings))
+}
+
+/// Formats the files `inputs` select. Every file is read and formatted before
+/// any is written, so a tool error writes nothing. With `check`, lists the
+/// files that would change (sorted, relative to the working directory) instead
+/// of writing them.
+fn format_files(inputs: &Inputs, check: bool) -> anyhow::Result<u8> {
+    let cwd = current_dir()?;
+    let boundary = discover::boundary(&cwd);
+    let mut formatter = Formatter::load(&boundary)?;
+    let files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
+    let mut changed = Vec::new();
+    for (shown, path) in &files {
+        let absolute = paths::lexical(&cwd.join(path));
+        let relative = paths::normalize(&boundary, &absolute);
+        let path = paths::fs_path(path);
+        let bytes = fs::read(path).with_context(|| format!("cannot read `{shown}`"))?;
+        let source =
+            String::from_utf8(bytes).with_context(|| format!("`{shown}` is not valid UTF-8"))?;
+        let document = DocumentPath {
+            relative: &relative,
+            absolute: &absolute,
+        };
+        let formatted = formatter
+            .format(&source, &document)
+            .with_context(|| format!("cannot format `{shown}`"))?;
+        if formatted != source {
+            changed.push((shown, path, formatted));
+        }
+    }
+
+    if check {
+        let list: String = changed
+            .iter()
+            .map(|(shown, _, _)| format!("{shown}\n"))
+            .collect();
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(list.as_bytes())
+            .and_then(|()| stdout.flush())
+            .context("cannot write output")?;
+        return Ok(if changed.is_empty() {
+            EXIT_CLEAN
+        } else {
+            EXIT_FINDINGS
+        });
+    }
+    for (shown, path, formatted) in changed {
+        atomic::write(path, formatted.as_bytes())
+            .with_context(|| format!("cannot write `{shown}`"))?;
+    }
+    Ok(EXIT_CLEAN)
 }
 
 /// The working directory, canonical so absolute inputs (also canonicalized)

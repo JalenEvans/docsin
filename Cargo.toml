@@ -2,7 +2,7 @@
 name = "docsin"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.94"
 description = "Deterministic documentation checks for your repo"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/JalenEvans/docsin"
@@ -13,6 +13,7 @@ clap = { version = "4", features = ["derive"] }
 ignore = "0.4.30"
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
+rumdl = { version = "=0.3.4", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 toml = "1.2.3"
