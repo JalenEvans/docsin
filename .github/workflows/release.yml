@@ -1,0 +1,135 @@
+name: Release
+
+# Pushing a `v*` tag builds release binaries and attaches them to a GitHub Release.
+# Publishing to crates.io is a manual step (`cargo publish`), not done here.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Third-party actions are pinned to full commit SHAs (first-party actions/* use
+# major tags). dtolnay/rust-toolchain has no version tags: the pinned `master`
+# commit is used and the Rust version comes from the `toolchain` input.
+
+jobs:
+  verify:
+    name: verify tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare tag with crate version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "docsin") | .version')
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Tag '$TAG' does not match Cargo.toml version 'v$version'"
+            exit 1
+          fi
+          echo "Tag $TAG matches Cargo.toml version $version"
+
+          # CHANGELOG.md must have a dated heading for exactly this version.
+          escaped=$(printf '%s' "$version" | sed 's/[.+]/\\&/g')
+          if ! grep -Eq "^## \[${escaped}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no dated '## [$version] - YYYY-MM-DD' heading"
+            exit 1
+          fi
+          echo "CHANGELOG.md has a dated heading for $version"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Linux builds use 22.04 images so the binaries link an older glibc and
+          # run on more distributions.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, archive: tar.gz, exe: "" }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, archive: tar.gz, exe: "" }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, archive: tar.gz, exe: "" }
+          - { target: aarch64-apple-darwin, os: macos-latest, archive: tar.gz, exe: "" }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, archive: zip, exe: ".exe" }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          set -euo pipefail
+          name="docsin-${TAG}-${TARGET}"
+          mkdir -p "dist/$name"
+          cp "target/${TARGET}/release/docsin${EXE}" README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "dist/$name/"
+          cd dist
+          if [[ "$ARCHIVE" == zip ]]; then
+            7z a -tzip "$name.zip" "$name" > /dev/null
+            asset="$name.zip"
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            # No extended attributes / AppleDouble files in the archive.
+            COPYFILE_DISABLE=1 tar --no-xattrs -czf "$name.tar.gz" "$name"
+            asset="$name.tar.gz"
+          else
+            tar -czf "$name.tar.gz" "$name"
+            asset="$name.tar.gz"
+          fi
+          rm -rf "$name"
+          if command -v sha256sum > /dev/null 2>&1; then
+            sha256sum "$asset" > "$asset.sha256"
+          else
+            shasum -a 256 "$asset" > "$asset.sha256"
+          fi
+          ls -l
+          cat "$asset.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docsin-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Combine checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          cat ./*.sha256 | sort -k2 > SHA256SUMS
+          rm ./*.sha256
+          cat SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

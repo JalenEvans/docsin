@@ -6,6 +6,20 @@ rust-version = "1.94"
 description = "Deterministic documentation checks for your repo"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/JalenEvans/docsin"
+readme = "README.md"
+keywords = ["documentation", "markdown", "linter", "docs", "ci"]
+categories = ["command-line-utilities", "development-tools", "text-processing"]
+# Leading slashes anchor the patterns to the package root (gitignore syntax);
+# without them `README.md` would also match tests/fixtures/*/README.md.
+include = [
+  "/Cargo.toml",
+  "/Cargo.lock",
+  "/src/**",
+  "/README.md",
+  "/LICENSE-MIT",
+  "/LICENSE-APACHE",
+  "/CHANGELOG.md",
+]
 
 [dependencies]
 anyhow = "1"
