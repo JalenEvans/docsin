@@ -1,5 +1,11 @@
 # Fixtures contain intentionally broken links for docsin's own tests.
 exclude = ["tests/fixtures/"]
 
-# Structure is flexible by default; this repo opts into the full built-in templates (conventional headings).
-strict = true
+# The repo's root docs keep the full templates; docs/ pages use the flexible default.
+strict = ["readme", "contributing"]
+
+[types]
+"docs/tutorial/*.md" = "tutorial"
+"docs/how-to/*.md" = "how-to"
+"docs/reference/*.md" = "reference"
+"docs/explanation/*.md" = "explanation"
