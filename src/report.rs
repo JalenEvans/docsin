@@ -4,15 +4,33 @@ use std::fmt::Write;
 
 use crate::check::Finding;
 
-/// One `path:line:col: rule-id message` line per finding.
+/// One `path:line:col: rule-id message` line per finding, with control
+/// characters escaped so they cannot drive the terminal.
 pub fn human(findings: &[Finding]) -> String {
     let mut out = String::new();
     for f in findings {
         let _ = writeln!(
             out,
             "{}:{}:{}: {} {}",
-            f.path, f.line, f.column, f.rule, f.message
+            escape_controls(&f.path),
+            f.line,
+            f.column,
+            f.rule,
+            escape_controls(&f.message)
         );
+    }
+    out
+}
+
+/// Writes each character of general category Cc as Rust-style `\u{xx}`.
+fn escape_controls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() {
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+        } else {
+            out.push(c);
+        }
     }
     out
 }
