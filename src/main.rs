@@ -14,6 +14,7 @@ mod report;
 mod slug;
 mod structure;
 mod templates;
+mod types;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -27,6 +28,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use check::{Checker, Finding};
 use format::{DocumentPath, Formatter};
 use templates::Templates;
+use types::TypeMap;
 
 /// No findings.
 const EXIT_CLEAN: u8 = 0;
@@ -269,14 +271,18 @@ fn find(inputs: &Inputs, staleness: bool, changed: Option<&str>) -> anyhow::Resu
     let cwd = current_dir()?;
     let boundary = discover::boundary(&cwd);
     let templates = Templates::load(&boundary)?;
+    // Validated against the templates, so a type without one fails the run.
+    let config = config::load(&boundary)?;
+    let types = TypeMap::new(&config, &templates)?;
     let lock = if staleness {
         lock::load(&boundary)?
     } else {
         None
     };
-    let mut files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
+    let mut files =
+        discover::markdown_files(&cwd, &boundary, &config, &inputs.paths, &inputs.exclude)?;
     let doc_path = |path: &Path| paths::display(&paths::normalize(&boundary, &cwd.join(path)));
-    let mut checker = Checker::new(cwd.clone(), boundary.clone(), templates, lock);
+    let mut checker = Checker::new(cwd.clone(), boundary.clone(), templates, types, lock);
     let changed = match changed {
         Some(reference) => Some(changed::files(&boundary, reference)?),
         None => None,
@@ -349,7 +355,8 @@ fn format_files(inputs: &Inputs, check: bool) -> anyhow::Result<u8> {
     let cwd = current_dir()?;
     let boundary = discover::boundary(&cwd);
     let mut formatter = Formatter::load(&boundary)?;
-    let files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
+    let config = config::load(&boundary)?;
+    let files = discover::markdown_files(&cwd, &boundary, &config, &inputs.paths, &inputs.exclude)?;
     let mut changed = Vec::new();
     for (shown, path) in &files {
         let absolute = paths::lexical(&cwd.join(path));

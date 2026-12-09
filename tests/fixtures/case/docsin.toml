@@ -1,0 +1,2 @@
+# Link-check fixture: not a structure test, so conventional doc types are off.
+conventions = false

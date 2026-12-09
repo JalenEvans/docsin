@@ -15,6 +15,7 @@ use crate::lang::{self, Language, SymbolIndex};
 use crate::lock::{self, Mode};
 use crate::markdown::{self, Document, Link};
 use crate::templates::Templates;
+use crate::types::{self, TypeMap};
 use crate::{paths, slug, structure};
 
 /// A code reference suffix selecting a symbol's body; it resolves like the
@@ -73,6 +74,7 @@ pub struct Checker {
     cwd: PathBuf,
     boundary: PathBuf,
     templates: Templates,
+    types: TypeMap,
     /// Entry names per directory, or `None` when it cannot be listed.
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
     /// Heading slugs per normalized Markdown path.
@@ -100,11 +102,13 @@ enum LinkTarget<'d> {
 }
 
 impl Checker {
-    /// `lock` holds the accepted references when staleness is checked.
+    /// `types` assigns types to docs without a front matter `type`; `lock`
+    /// holds the accepted references when staleness is checked.
     pub fn new(
         cwd: PathBuf,
         boundary: PathBuf,
         templates: Templates,
+        types: TypeMap,
         lock: Option<Vec<lock::Entry>>,
     ) -> Self {
         let lock = lock.map(|entries| {
@@ -117,6 +121,7 @@ impl Checker {
             cwd,
             boundary,
             templates,
+            types,
             listings: HashMap::new(),
             slugs: HashMap::new(),
             symbols: HashMap::new(),
@@ -126,7 +131,8 @@ impl Checker {
     }
 
     /// Checks every link in `path`, whose printed form is `shown`, and, when
-    /// its front matter names a `type`, its structure against that template.
+    /// it has a type (from front matter, `[types]` or a conventional default),
+    /// its structure against that type's template.
     pub fn check_file(&mut self, shown: &str, path: &Path) -> anyhow::Result<Vec<Finding>> {
         let (source, front) = read(path)?;
         let doc = markdown::parse(&source);
@@ -140,8 +146,23 @@ impl Checker {
                 issues.push((link.offset, rule, message));
             }
         }
-        if let Some(doc_type) = front.and_then(|front| front.doc_type) {
-            match self.templates.get(&doc_type.name) {
+        let boundary_path = self.boundary_display(path);
+        // Front matter `type:` first, then `[types]` and the conventional
+        // defaults; those were validated when loaded, so only front matter
+        // can name a type without a template.
+        // `type: none` makes a doc untyped, as in `[types]`. Docs outside the
+        // boundary get no type from paths, which are relative to it.
+        let doc_type = match front.and_then(|front| front.doc_type) {
+            Some(doc_type) if doc_type.name == types::NONE => None,
+            Some(doc_type) => Some((doc_type.name, doc_type.offset)),
+            None if outside(&boundary_path) => None,
+            None => self
+                .types
+                .type_for(&boundary_path)
+                .map(|name| (name.to_owned(), 0)),
+        };
+        if let Some((name, offset)) = doc_type {
+            match self.templates.get(&name) {
                 Some(template) => {
                     for issue in structure::check(template, &doc, source.len()) {
                         let message = Message::default().text(issue.message);
@@ -149,14 +170,13 @@ impl Checker {
                     }
                 }
                 None => issues.push((
-                    doc_type.offset,
+                    offset,
                     "unknown-type",
-                    Message::default().text(format!("no template for type `{}`", doc_type.name)),
+                    Message::default().text(format!("no template for type `{name}`")),
                 )),
             }
         }
 
-        let boundary_path = self.boundary_display(path);
         Ok(issues
             .into_iter()
             .map(|(offset, rule, message)| {
@@ -394,6 +414,17 @@ impl Checker {
         }
         Ok(&self.slugs[path])
     }
+}
+
+/// Whether a boundary-relative path (as displayed) lies outside the
+/// boundary: absolute, or starting with `..`.
+fn outside(path: &str) -> bool {
+    let path = Path::new(path);
+    path.has_root()
+        || matches!(
+            path.components().next(),
+            Some(Component::ParentDir | Component::Prefix(_))
+        )
 }
 
 fn heading_slugs(doc: &Document) -> HashSet<String> {

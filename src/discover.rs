@@ -9,7 +9,8 @@ use anyhow::{Context, bail};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::{Match, WalkBuilder};
 
-use crate::{config, paths};
+use crate::config::{self, Config};
+use crate::paths;
 
 /// The repository root containing `cwd` (the nearest ancestor with `.git`),
 /// or `cwd` itself outside a repository. Ignore files, `docsin.toml` and the
@@ -26,14 +27,15 @@ pub fn boundary(cwd: &Path) -> PathBuf {
 /// Explicit files and directories are always included; walks honor
 /// `.gitignore` (even outside a Git repository) and excludes, and skip hidden
 /// entries. With no inputs the working directory is walked, unless the rules
-/// above it ignore it.
+/// above it ignore it. `config` is the boundary's `docsin.toml`.
 pub fn markdown_files(
     cwd: &Path,
     boundary: &Path,
+    config: &Config,
     inputs: &[PathBuf],
     excludes: &[String],
 ) -> anyhow::Result<BTreeMap<String, PathBuf>> {
-    let rules = Rules::new(cwd, boundary, excludes)?;
+    let rules = Rules::new(cwd, boundary, config, excludes)?;
     let mut files = BTreeMap::new();
     if inputs.is_empty() {
         if !rules.is_ignored(cwd) {
@@ -90,9 +92,13 @@ struct Rules {
 }
 
 impl Rules {
-    fn new(cwd: &Path, boundary: &Path, cli_excludes: &[String]) -> anyhow::Result<Self> {
+    fn new(
+        cwd: &Path,
+        boundary: &Path,
+        config: &Config,
+        cli_excludes: &[String],
+    ) -> anyhow::Result<Self> {
         let boundary = boundary.to_path_buf();
-        let config = config::load(&boundary)?;
         let excludes = vec![
             exclude_matcher(cwd, cli_excludes, "--exclude")?,
             exclude_matcher(&boundary, &config.exclude, config::FILE_NAME)?,
