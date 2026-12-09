@@ -337,6 +337,19 @@ fn minimal_conforming_docs_pass_for_every_builtin_type() {
             "adr",
             "# 1. Use X\n\n## Status\n\nA\n\n## Context\n\nc\n\n## Decision\n\nd\n\n## Consequences\n\ne\n",
         ),
+        ("architecture", "# Architecture\n\ntext\n\n## Code map\n"),
+        (
+            "architecture",
+            "# Architecture\n\ntext\n\n## Code map\n\n## Invariants\n\n## Cross-cutting concerns\n",
+        ),
+        (
+            "contributing",
+            "# Contributing\n\ntext\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n",
+        ),
+        (
+            "contributing",
+            "# Contributing\n\ntext\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n\n## Code of conduct\n\n## License\n",
+        ),
     ];
     for (doc_type, body) in cases {
         let dir = typed(doc_type, body);
@@ -767,5 +780,186 @@ fn literal_section_is_matched_so_the_placeholder_section_is_the_missing_one() {
         dir.path(),
         &[],
         &["a.md:1:1: missing-section section `## {{topic}}` is missing"],
+    );
+}
+
+// --- the architecture and contributing built-ins ---
+
+const CONTRIBUTING_OK: &str = "# Contributing\n\ntext\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n";
+
+#[test]
+fn architecture_requires_a_code_map_section() {
+    let dir = typed("architecture", "# Architecture\n\ntext\n");
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:1:1: missing-section section `## Code map` is missing"],
+    );
+    let dir = typed("architecture", "# Overview\n\ntext\n\n## Code map\n");
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:1:1: missing-section section `# Architecture` is missing"],
+    );
+}
+
+#[test]
+fn architecture_requires_a_paragraph_under_the_title() {
+    let dir = typed("architecture", "# Architecture\n\n## Code map\n");
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:4:1: missing-content section `# Architecture` needs a paragraph"],
+    );
+}
+
+#[test]
+fn architecture_optional_sections_are_ordered_when_present() {
+    let dir = typed(
+        "architecture",
+        "# Architecture\n\ntext\n\n## Invariants\n\n## Code map\n",
+    );
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:10:1: section-order section `## Code map` should come before `## Invariants`"],
+    );
+}
+
+#[test]
+fn contributing_requires_its_mandatory_sections() {
+    let dir = typed("contributing", "# Contributing\n\ntext\n");
+    assert_check_unordered(
+        dir.path(),
+        &[
+            "a.md:1:1: missing-section section `## Development setup` is missing",
+            "a.md:1:1: missing-section section `## Running tests` is missing",
+            "a.md:1:1: missing-section section `## Submitting changes` is missing",
+        ],
+    );
+    let dir = typed(
+        "contributing",
+        &CONTRIBUTING_OK.replace("\n## Submitting changes\n", ""),
+    );
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:1:1: missing-section section `## Submitting changes` is missing"],
+    );
+}
+
+#[test]
+fn contributing_requires_code_blocks_in_setup_and_tests_sections() {
+    let dir = typed(
+        "contributing",
+        "# Contributing\n\ntext\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\njust prose\n\n## Submitting changes\n",
+    );
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:14:1: missing-content section `## Running tests` needs a code block"],
+    );
+    let dir = typed(
+        "contributing",
+        "# Contributing\n\ntext\n\n## Development setup\n\nprose\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n",
+    );
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:8:1: missing-content section `## Development setup` needs a code block"],
+    );
+}
+
+#[test]
+fn contributing_requires_a_paragraph_under_the_title() {
+    let dir = typed(
+        "contributing",
+        "# Contributing\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n",
+    );
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:4:1: missing-content section `# Contributing` needs a paragraph"],
+    );
+}
+
+#[test]
+fn contributing_sections_must_be_in_template_order() {
+    let dir = typed(
+        "contributing",
+        "# Contributing\n\ntext\n\n## Running tests\n\n```sh\ny\n```\n\n## Development setup\n\n```sh\nx\n```\n\n## Submitting changes\n",
+    );
+    assert_check(
+        dir.path(),
+        &[],
+        &[
+            "a.md:14:1: section-order section `## Development setup` should come before `## Running tests`",
+        ],
+    );
+}
+
+#[test]
+fn new_architecture_and_contributing_write_clean_templates() {
+    for (doc_type, file, headings) in [
+        (
+            "architecture",
+            "ARCHITECTURE.md",
+            &[
+                "# Architecture",
+                "## Code map",
+                "## Invariants",
+                "## Cross-cutting concerns",
+            ][..],
+        ),
+        (
+            "contributing",
+            "CONTRIBUTING.md",
+            &[
+                "# Contributing",
+                "## Development setup",
+                "## Running tests",
+                "## Submitting changes",
+                "## Code of conduct",
+                "## License",
+            ][..],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) = docsin(dir.path(), &["new", doc_type, file]);
+        assert_eq!(code, Some(0), "{doc_type}, stderr: {stderr}");
+        assert_eq!(stdout, "");
+        let bytes = fs::read(dir.path().join(file)).unwrap();
+        assert!(!bytes.contains(&b'\r'), "{doc_type}: LF line endings only");
+        let content = String::from_utf8(bytes).unwrap();
+        assert!(
+            content.starts_with(&format!("---\ntype: {doc_type}\n---\n")),
+            "{content}"
+        );
+        assert!(!content.contains("<!--"), "markers stripped: {content}");
+        assert!(!content.contains("{{"), "no placeholders: {content}");
+        let lines: Vec<&str> = content.lines().collect();
+        for heading in headings {
+            assert!(
+                lines.contains(heading),
+                "missing {heading:?} in:\n{content}"
+            );
+        }
+    }
+}
+
+#[test]
+fn project_template_overrides_the_architecture_builtin() {
+    let template = "---\ntype: architecture\n---\n# Design\n\n## Components\n";
+    let dir = typed("architecture", "# Design\n\n## Components\n");
+    write(dir.path(), ".docsin/templates/architecture.md", template);
+    assert_check(dir.path(), &[], &[]);
+    let dir = typed("architecture", "# Architecture\n\ntext\n\n## Code map\n");
+    write(dir.path(), ".docsin/templates/architecture.md", template);
+    assert_check_unordered(
+        dir.path(),
+        &[
+            "a.md:1:1: missing-section section `# Design` is missing",
+            "a.md:1:1: missing-section section `## Components` is missing",
+        ],
     );
 }

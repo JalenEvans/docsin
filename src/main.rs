@@ -114,8 +114,8 @@ enum Command {
     /// `{{name}}` placeholders filled in from --set. Parent directories are
     /// created; an existing file is never replaced.
     New {
-        /// Doc type, such as how-to, tutorial, reference, explanation, readme
-        /// or adr
+        /// Doc type: a built-in (tutorial, how-to, reference, explanation,
+        /// readme, adr, architecture, contributing) or a project template type
         #[arg(value_name = "TYPE")]
         doc_type: String,
 

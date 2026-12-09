@@ -17,13 +17,15 @@ use anyhow::{Context, anyhow, bail};
 use crate::frontmatter;
 use crate::markdown::{self, BlockKind};
 
-const BUILTINS: [&str; 6] = [
+const BUILTINS: [&str; 8] = [
     include_str!("templates/tutorial.md.tmpl"),
     include_str!("templates/how-to.md.tmpl"),
     include_str!("templates/reference.md.tmpl"),
     include_str!("templates/explanation.md.tmpl"),
     include_str!("templates/readme.md.tmpl"),
     include_str!("templates/adr.md.tmpl"),
+    include_str!("templates/architecture.md.tmpl"),
+    include_str!("templates/contributing.md.tmpl"),
 ];
 
 /// Where project templates live, relative to the boundary.
