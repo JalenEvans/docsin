@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::atomic;
 use crate::check::Finding;
 
 pub const FILE_NAME: &str = "docsin.baseline.json";
@@ -56,12 +57,8 @@ pub fn write(dir: &Path, findings: &[Finding]) -> anyhow::Result<()> {
     let mut text = serde_json::to_string_pretty(&baseline).context("cannot encode the baseline")?;
     text.push('\n');
     let path = dir.join(FILE_NAME);
-    let temp = dir.join(format!("{FILE_NAME}.tmp"));
-    let result = fs::write(&temp, text).and_then(|()| fs::rename(&temp, &path));
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result.with_context(|| format!("cannot write `{}`", path.display()))
+    atomic::write(&path, text.as_bytes())
+        .with_context(|| format!("cannot write `{}`", path.display()))
 }
 
 /// Removes findings matched by the baseline in `dir`, if there is one. Each
