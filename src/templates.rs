@@ -39,6 +39,10 @@ pub struct Section {
     pub display: String,
     pub optional: bool,
     pub requires: Vec<BlockKind>,
+    /// The title section of a built-in's flexible core, whose findings talk
+    /// about the doc ("the doc has no top-level title") rather than quoting
+    /// the internal pattern.
+    pub core: bool,
 }
 
 pub struct Template {
@@ -48,8 +52,26 @@ pub struct Template {
     markers: Vec<Range<usize>>,
 }
 
+/// A type's templates: the full one (written by `docsin new`, and checked
+/// when strict), and for a built-in its flexible core.
+struct Entry {
+    full: Template,
+    /// The core a built-in type is checked against unless strict: a title
+    /// and one kind of content anywhere below it. `None` for project
+    /// templates, which are always checked as written.
+    core: Option<Template>,
+}
+
 /// Templates by type.
-pub struct Templates(BTreeMap<String, Template>);
+pub struct Templates(BTreeMap<String, Entry>);
+
+/// The content kind a built-in type's flexible core requires under its H1.
+fn core_kind(doc_type: &str) -> &'static str {
+    match doc_type {
+        "tutorial" | "how-to" => "ordered-list",
+        _ => "paragraph",
+    }
+}
 
 impl Templates {
     /// The built-ins, with project templates in `boundary` adding types or
@@ -60,8 +82,22 @@ impl Templates {
             // A Windows checkout may have given the embedded files CRLF line
             // endings; `docsin new` should write the same text everywhere.
             let source = source.replace("\r\n", "\n");
-            let (doc_type, template) = parse(&source).context("invalid built-in template")?;
-            templates.insert(doc_type, template);
+            let (doc_type, full) = parse(&source).context("invalid built-in template")?;
+            let core_source = format!(
+                "---\ntype: {doc_type}\n---\n# {{{{title}}}} <!-- requires: {} -->\n",
+                core_kind(&doc_type)
+            );
+            let (_, mut core) = parse(&core_source).context("invalid built-in core template")?;
+            for section in &mut core.sections {
+                section.core = true;
+            }
+            templates.insert(
+                doc_type,
+                Entry {
+                    full,
+                    core: Some(core),
+                },
+            );
         }
         let dir = boundary.join(PROJECT_DIR);
         if !dir.is_dir() {
@@ -91,13 +127,31 @@ impl Templates {
                     dir.display()
                 );
             }
-            templates.insert(doc_type, template);
+            templates.insert(
+                doc_type,
+                Entry {
+                    full: template,
+                    core: None,
+                },
+            );
         }
         Ok(Self(templates))
     }
 
+    /// The full template for `doc_type`, as `docsin new` writes it.
     pub fn get(&self, doc_type: &str) -> Option<&Template> {
-        self.0.get(doc_type)
+        self.0.get(doc_type).map(|entry| &entry.full)
+    }
+
+    /// The template a doc of `doc_type` is checked against: the full one
+    /// when `strict` or for a project template, otherwise a built-in's
+    /// flexible core.
+    pub fn for_check(&self, doc_type: &str, strict: bool) -> Option<&Template> {
+        let entry = self.0.get(doc_type)?;
+        match &entry.core {
+            Some(core) if !strict => Some(core),
+            _ => Some(&entry.full),
+        }
     }
 }
 
@@ -148,6 +202,7 @@ fn parse(source: &str) -> anyhow::Result<(String, Template)> {
             pattern,
             optional,
             requires,
+            core: false,
         });
     }
     markers.sort_by_key(|range| range.start);

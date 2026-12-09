@@ -41,7 +41,11 @@ pub fn check(template: &Template, doc: &Document, len: usize) -> Vec<Issue> {
                 issues.push(Issue {
                     offset: 0,
                     rule: "missing-section",
-                    message: format!("section `{}` is missing", section.display),
+                    message: if section.core {
+                        "the doc has no top-level title (`# ...`)".to_owned()
+                    } else {
+                        format!("section `{}` is missing", section.display)
+                    },
                 });
             }
             continue;
@@ -65,7 +69,11 @@ pub fn check(template: &Template, doc: &Document, len: usize) -> Vec<Issue> {
                 issues.push(Issue {
                     offset: heading.offset,
                     rule: "missing-content",
-                    message: format!("section `{}` needs {}", section.display, phrase(kind)),
+                    message: if section.core {
+                        format!("the doc needs {} below its title", phrase(kind))
+                    } else {
+                        format!("section `{}` needs {}", section.display, phrase(kind))
+                    },
                 });
             }
         }

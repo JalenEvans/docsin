@@ -18,6 +18,37 @@ pub struct Config {
     pub types: Vec<(String, String)>,
     /// Whether conventional files (such as `README.md`) get a type by default.
     pub conventions: bool,
+    /// Which built-in types are checked against their full template instead
+    /// of their flexible core.
+    pub strict: Strict,
+}
+
+/// The `strict` setting: `true` or `false` for every built-in type, or a
+/// list of the types to check strictly.
+#[derive(Clone, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "`strict` must be true, false, or a list of doc type names"
+)]
+pub enum Strict {
+    All(bool),
+    Types(Vec<String>),
+}
+
+impl Default for Strict {
+    fn default() -> Self {
+        Strict::All(false)
+    }
+}
+
+impl Strict {
+    /// Whether `doc_type` is checked against its full template.
+    pub fn applies_to(&self, doc_type: &str) -> bool {
+        match self {
+            Strict::All(all) => *all,
+            Strict::Types(types) => types.iter().any(|t| t == doc_type),
+        }
+    }
 }
 
 /// The file as validated by serde: unknown keys and wrong value types are
@@ -32,6 +63,8 @@ struct Raw {
     types: BTreeMap<String, String>,
     #[serde(default = "enabled")]
     conventions: bool,
+    #[serde(default)]
+    strict: Strict,
 }
 
 fn enabled() -> bool {
@@ -44,6 +77,7 @@ impl Default for Config {
             exclude: Vec::new(),
             types: Vec::new(),
             conventions: true,
+            strict: Strict::default(),
         }
     }
 }
@@ -75,5 +109,6 @@ pub fn load(dir: &Path) -> anyhow::Result<Config> {
         exclude: raw.exclude,
         types,
         conventions: raw.conventions,
+        strict: raw.strict,
     })
 }

@@ -186,7 +186,7 @@ impl Checker {
                 .push((boundary_path.clone(), name.clone(), *source));
         }
         if let Some((name, offset, _)) = doc_type {
-            match self.templates.get(&name) {
+            match self.templates.for_check(&name, self.types.is_strict(&name)) {
                 Some(template) => {
                     for issue in structure::check(template, &doc, source.len()) {
                         let message = Message::default().text(issue.message);

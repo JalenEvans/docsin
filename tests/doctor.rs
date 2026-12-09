@@ -300,6 +300,33 @@ fn an_invalid_config_is_an_error_with_exit_1() {
     }
 }
 
+#[test]
+fn an_invalid_strict_setting_is_a_config_error() {
+    for (config, named) in [
+        ("strict = \"readme\"\n", "strict"),
+        ("strict = [1]\n", "strict"),
+        ("strict = [\"nonexistent\"]\n", "nonexistent"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "# A\n");
+        write(dir.path(), "docsin.toml", config);
+        let checks = doctor(dir.path());
+        let message = assert_status(&checks, "config", "error");
+        assert!(message.contains(named), "{config:?}: {message}");
+    }
+}
+
+#[test]
+fn a_valid_strict_setting_is_ok() {
+    for config in ["strict = true\n", "strict = [\"readme\", \"adr\"]\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.md", "# A\n");
+        write(dir.path(), "docsin.toml", config);
+        let checks = doctor(dir.path());
+        assert_status(&checks, "config", "ok");
+    }
+}
+
 // --- templates ---
 
 #[test]

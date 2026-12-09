@@ -13,6 +13,7 @@ prints the same output on every run, and uses no LLMs.
 It checks that Markdown links and anchors resolve, that docs follow a
 template for their type, and that docs referencing code (C#) notice when
 that code changes. It also formats Markdown with [rumdl](https://github.com/rvben/rumdl).
+Its doc types are inspired by [Diátaxis](https://diataxis.fr/).
 
 ## Installation
 
@@ -203,7 +204,12 @@ Which files are checked:
 
 ```toml
 exclude = ["tests/fixtures/", "drafts/"]
+strict = ["readme"]   # check these built-in types against their full template
 ```
+
+`docsin.toml` also takes `conventions` and `[types]` (see
+[How a doc gets its type](#how-a-doc-gets-its-type)) and `strict` (see
+[Suggested structure and strict mode](#suggested-structure-and-strict-mode)).
 
 ## Templates
 
@@ -215,13 +221,46 @@ type: how-to
 ---
 ```
 
-Built-in types are `tutorial`, `how-to`, `reference`, `explanation`, `readme`,
-`adr`, `architecture` and `contributing`. A template is a Markdown file whose
-headings are the sections a doc of that type must contain, in order and at the
-same level. Add your own, or override a built-in, in `.docsin/templates/` at
-the repository root.
+> docsin's doc types and templates are **inspired by
+> [Diátaxis](https://diataxis.fr/)**, Daniele Procida's framework of
+> tutorials, how-to guides, reference and explanation. They are not a strict
+> implementation of it. docsin borrows those four kinds of documentation and
+> the idea that structure should serve the reader. How a doc is written is
+> left to its author, human or agent.
 
-Heading markers adjust a template:
+Built-in types are `tutorial`, `how-to`, `reference`, `explanation`, `readme`,
+`adr`, `architecture` and `contributing`.
+
+### Suggested structure and strict mode
+
+By default a built-in type's structure is a suggestion. `check` requires only
+its core: a top-level title, plus an ordered list of steps (`tutorial`,
+`how-to`) or a paragraph (every other type) below the title. That content
+counts anywhere after the title, including under subsections, until the next
+top-level heading. Content above the title, such as a badge block, does not
+count. Other sections, their names and their order are up to you.
+
+`docsin new` writes the full conventional layout, with
+`<!-- docsin: ... -->` prompts that suggest what each section is for. They are
+invisible when rendered and never produce findings, so keep or delete them
+freely.
+
+To check the full built-in layout every time, with the same headings in the
+same order, set `strict` in `docsin.toml`:
+
+```toml
+strict = true                 # every built-in type
+# strict = ["readme", "adr"]  # or only these types
+```
+
+### Project templates
+
+Add your own types, or replace a built-in, in `.docsin/templates/` at the
+repository root. Project templates are always checked as written: each heading
+is a section a doc of that type must contain, in order and at the same level.
+`strict` does not change them.
+
+Heading markers adjust a template (and the built-ins under `strict`):
 
 - `<!-- optional -->` makes the section optional.
 - `<!-- requires: KIND -->` requires content in the section. `KIND` is

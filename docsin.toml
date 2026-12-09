@@ -1,2 +1,5 @@
 # Fixtures contain intentionally broken links for docsin's own tests.
 exclude = ["tests/fixtures/"]
+
+# Structure is flexible by default; this repo opts into the full built-in templates (conventional headings).
+strict = true

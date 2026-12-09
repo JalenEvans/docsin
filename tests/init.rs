@@ -77,6 +77,31 @@ fn init_writes_a_documented_config_that_check_accepts() {
 }
 
 #[test]
+fn init_starter_explains_strict_and_its_example_parses() {
+    let dir = project(&[("a.md", "# A\n")]);
+    init_ok(dir.path());
+    let config = fs::read_to_string(dir.path().join(CONFIG)).unwrap();
+    let example = config
+        .lines()
+        .find(|l| l.starts_with("# strict ="))
+        .unwrap_or_else(|| panic!("no commented `# strict = ...` line: {config}"));
+    // Strict is opt-in: the starter leaves it commented out.
+    assert!(!config.lines().any(|l| l.starts_with("strict")), "{config}");
+    // A comment explains it beyond the example line itself.
+    let explained = config
+        .lines()
+        .filter(|l| l.starts_with('#') && l.to_lowercase().contains("strict"))
+        .count();
+    assert!(explained >= 2, "strict needs an explanation: {config}");
+
+    // Uncommenting the example gives a valid config.
+    let enabled = config.replacen(example, &example[2..], 1);
+    fs::write(dir.path().join(CONFIG), enabled).unwrap();
+    let (code, _, stderr) = docsin(dir.path(), &["check"]);
+    assert_ne!(code, Some(2), "uncommented example must parse: {stderr}");
+}
+
+#[test]
 fn init_refuses_to_overwrite_an_existing_config() {
     let dir = project(&[("a.md", "# A\n"), (CONFIG, "exclude = [\"x/\"]\n")]);
     let (code, stdout, stderr) = docsin(dir.path(), &["init"]);

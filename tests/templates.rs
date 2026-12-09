@@ -42,6 +42,35 @@ fn typed(doc_type: &str, body: &str) -> TempDir {
     doc(&format!("{}{body}", fm(doc_type)))
 }
 
+const STRICT_ALL: &str = "strict = true\n";
+
+/// Like `typed`, with `strict = true`: built-in types are checked against
+/// their full template.
+fn strict_typed(doc_type: &str, body: &str) -> TempDir {
+    let dir = typed(doc_type, body);
+    write(dir.path(), "docsin.toml", STRICT_ALL);
+    dir
+}
+
+/// Every line of `content` holding an HTML comment is a suggestion prompt
+/// (`<!-- docsin: ... -->` on its own line); no template markers survive.
+#[track_caller]
+fn assert_only_prompts(content: &str) {
+    for line in content.lines().filter(|l| l.contains("<!--")) {
+        let line = line.trim();
+        assert!(
+            line.starts_with("<!-- docsin:") && line.ends_with("-->"),
+            "only `<!-- docsin: ... -->` prompt lines may remain, found {line:?} in:\n{content}"
+        );
+    }
+    for marker in ["requires:", "optional"] {
+        assert!(
+            !content.contains(&format!("<!-- {marker}")),
+            "marker `{marker}` must be stripped:\n{content}"
+        );
+    }
+}
+
 /// Exact human output of `check`, and the exit code it implies.
 #[track_caller]
 fn assert_check(cwd: &Path, args: &[&str], expected: &[&str]) {
@@ -149,9 +178,9 @@ fn front_matter_is_not_reported_as_content() {
 
 #[test]
 fn a_conforming_how_to_is_clean_and_optional_and_extra_sections_are_allowed() {
-    let dir = typed("how-to", "# How to deploy\n\n## Steps\n\n1. one\n");
+    let dir = strict_typed("how-to", "# How to deploy\n\n## Steps\n\n1. one\n");
     assert_check(dir.path(), &[], &[]);
-    let dir = typed(
+    let dir = strict_typed(
         "how-to",
         "# How to x\n\n## Intro\n\n## Prerequisites\n\ntext\n\n### Deep\n\n## Steps\n\n1. a\n\n## Troubleshooting\n\n## Appendix\n",
     );
@@ -160,7 +189,7 @@ fn a_conforming_how_to_is_clean_and_optional_and_extra_sections_are_allowed() {
 
 #[test]
 fn missing_required_section_is_reported_at_line_one() {
-    let dir = typed("how-to", "# How to deploy\n\ntext\n");
+    let dir = strict_typed("how-to", "# How to deploy\n\ntext\n");
     assert_check(
         dir.path(),
         &[],
@@ -170,24 +199,24 @@ fn missing_required_section_is_reported_at_line_one() {
 
 #[test]
 fn placeholder_needs_at_least_one_character() {
-    let dir = typed("how-to", "# How to\n\n## Steps\n\n1. a\n");
+    let dir = strict_typed("how-to", "# How to\n\n## Steps\n\n1. a\n");
     assert_check(
         dir.path(),
         &[],
         &["a.md:1:1: missing-section section `# How to {{goal}}` is missing"],
     );
-    let dir = typed("how-to", "# How to ship it fast\n\n## Steps\n\n1. a\n");
+    let dir = strict_typed("how-to", "# How to ship it fast\n\n## Steps\n\n1. a\n");
     assert_check(dir.path(), &[], &[]);
 }
 
 #[test]
 fn multiple_placeholders_and_literal_text_must_match() {
-    let dir = typed(
+    let dir = strict_typed(
         "adr",
         "# 12. Use Rust\n\n## Status\n\nok\n\n## Context\n\nc\n\n## Decision\n\nd\n\n## Consequences\n\ne\n",
     );
     assert_check(dir.path(), &[], &[]);
-    let dir = typed(
+    let dir = strict_typed(
         "adr",
         "# Use Rust\n\n## Status\n\nok\n\n## Context\n\nc\n\n## Decision\n\nd\n\n## Consequences\n\ne\n",
     );
@@ -200,13 +229,13 @@ fn multiple_placeholders_and_literal_text_must_match() {
 
 #[test]
 fn heading_matching_is_case_sensitive_and_level_exact() {
-    let dir = typed("how-to", "# How to x\n\n## steps\n\n1. a\n");
+    let dir = strict_typed("how-to", "# How to x\n\n## steps\n\n1. a\n");
     assert_check(
         dir.path(),
         &[],
         &["a.md:1:1: missing-section section `## Steps` is missing"],
     );
-    let dir = typed("how-to", "# How to x\n\n### Steps\n\n1. a\n");
+    let dir = strict_typed("how-to", "# How to x\n\n### Steps\n\n1. a\n");
     assert_check(
         dir.path(),
         &[],
@@ -216,7 +245,7 @@ fn heading_matching_is_case_sensitive_and_level_exact() {
 
 #[test]
 fn several_missing_sections_are_each_reported() {
-    let dir = typed("adr", "# 1. T\n");
+    let dir = strict_typed("adr", "# 1. T\n");
     assert_check_unordered(
         dir.path(),
         &[
@@ -232,7 +261,7 @@ fn several_missing_sections_are_each_reported() {
 
 #[test]
 fn sections_out_of_template_order_are_reported_at_the_later_heading() {
-    let dir = typed(
+    let dir = strict_typed(
         "how-to",
         "# How to x\n\n## Steps\n\n1. a\n\n## Prerequisites\n",
     );
@@ -245,7 +274,7 @@ fn sections_out_of_template_order_are_reported_at_the_later_heading() {
 
 #[test]
 fn extra_headings_between_ordered_sections_do_not_trigger_section_order() {
-    let dir = typed(
+    let dir = strict_typed(
         "how-to",
         "# How to x\n\n## Prerequisites\n\n## Extra\n\n## Steps\n\n1. a\n\n## Extra 2\n\n## Troubleshooting\n",
     );
@@ -256,7 +285,7 @@ fn extra_headings_between_ordered_sections_do_not_trigger_section_order() {
 
 #[test]
 fn required_content_kind_must_be_present() {
-    let dir = typed("how-to", "# How to x\n\n## Steps\n\ntext\n\n- a\n");
+    let dir = strict_typed("how-to", "# How to x\n\n## Steps\n\ntext\n\n- a\n");
     assert_check(
         dir.path(),
         &[],
@@ -266,15 +295,15 @@ fn required_content_kind_must_be_present() {
 
 #[test]
 fn nested_subsections_count_as_section_content() {
-    let dir = typed("how-to", "# How to x\n\n## Steps\n\n### Part one\n\n1. a\n");
+    let dir = strict_typed("how-to", "# How to x\n\n## Steps\n\n### Part one\n\n1. a\n");
     assert_check(dir.path(), &[], &[]);
-    let dir = typed("reference", "# R\n\n## Sub\n\ntext\n");
+    let dir = strict_typed("reference", "# R\n\n## Sub\n\ntext\n");
     assert_check(dir.path(), &[], &[]);
 }
 
 #[test]
 fn content_after_the_next_same_level_heading_does_not_count() {
-    let dir = typed(
+    let dir = strict_typed(
         "how-to",
         "# How to x\n\n## Steps\n\n## Troubleshooting\n\n1. a\n",
     );
@@ -287,7 +316,7 @@ fn content_after_the_next_same_level_heading_does_not_count() {
 
 #[test]
 fn placeholder_headings_are_shown_as_written_in_missing_content() {
-    let dir = typed("reference", "# R\n");
+    let dir = strict_typed("reference", "# R\n");
     assert_check(
         dir.path(),
         &[],
@@ -298,8 +327,8 @@ fn placeholder_headings_are_shown_as_written_in_missing_content() {
 #[test]
 fn readme_requires_a_code_block_under_usage() {
     let ok = "# n\n\ntext\n\n## Installation\n\n## Usage\n\n```sh\nx\n```\n";
-    assert_check(typed("readme", ok).path(), &[], &[]);
-    let dir = typed(
+    assert_check(strict_typed("readme", ok).path(), &[], &[]);
+    let dir = strict_typed(
         "readme",
         "# n\n\ntext\n\n## Installation\n\n## Usage\n\njust prose\n",
     );
@@ -308,7 +337,7 @@ fn readme_requires_a_code_block_under_usage() {
         &[],
         &["a.md:10:1: missing-content section `## Usage` needs a code block"],
     );
-    let dir = typed("readme", "# n\n\ntext\n\n## Usage\n\n```sh\nx\n```\n");
+    let dir = strict_typed("readme", "# n\n\ntext\n\n## Usage\n\n```sh\nx\n```\n");
     assert_check(
         dir.path(),
         &[],
@@ -352,7 +381,7 @@ fn minimal_conforming_docs_pass_for_every_builtin_type() {
         ),
     ];
     for (doc_type, body) in cases {
-        let dir = typed(doc_type, body);
+        let dir = strict_typed(doc_type, body);
         let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
         assert_eq!(
             (code, stdout.as_str()),
@@ -364,13 +393,13 @@ fn minimal_conforming_docs_pass_for_every_builtin_type() {
 
 #[test]
 fn tutorial_and_explanation_require_a_paragraph_under_the_title() {
-    let dir = typed("tutorial", "# T\n\n## Steps\n\n1. a\n");
+    let dir = strict_typed("tutorial", "# T\n\n## Steps\n\n1. a\n");
     assert_check(
         dir.path(),
         &[],
         &["a.md:4:1: missing-content section `# {{title}}` needs a paragraph"],
     );
-    let dir = typed("explanation", "# E\n");
+    let dir = strict_typed("explanation", "# E\n");
     assert_check(
         dir.path(),
         &[],
@@ -530,6 +559,7 @@ fn invalid_project_templates_are_tool_errors() {
 #[test]
 fn template_findings_interleave_with_link_findings_in_sort_order() {
     let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "docsin.toml", STRICT_ALL);
     write(
         dir.path(),
         "a.md",
@@ -585,10 +615,7 @@ fn new_writes_the_builtin_template_with_markers_stripped() {
             "missing exact line {heading:?} in:\n{content}"
         );
     }
-    assert!(
-        !content.contains("<!--"),
-        "markers must be stripped: {content}"
-    );
+    assert_only_prompts(&content);
 }
 
 /// Built-in templates are embedded with LF endings, whatever the checkout's
@@ -690,8 +717,9 @@ fn new_uses_project_templates() {
 }
 
 #[test]
-fn a_fresh_how_to_is_only_missing_its_steps_content() {
+fn a_fresh_strict_how_to_is_only_missing_its_steps_content() {
     let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "docsin.toml", STRICT_ALL);
     let (code, _, stderr) = docsin(dir.path(), &["new", "how-to", "g.md"]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
@@ -721,6 +749,9 @@ fn a_generated_doc_passes_check_once_filled_in() {
         "{content}"
     );
     fs::write(&path, content.replace("## Steps", "## Steps\n\n1. Do it")).unwrap();
+    assert_check(dir.path(), &[], &[]);
+    // The full template is satisfied too.
+    write(dir.path(), "docsin.toml", STRICT_ALL);
     assert_check(dir.path(), &[], &[]);
 }
 
@@ -793,13 +824,13 @@ const CONTRIBUTING_OK: &str = "# Contributing\n\ntext\n\n## Development setup\n\
 
 #[test]
 fn architecture_requires_a_code_map_section() {
-    let dir = typed("architecture", "# Architecture\n\ntext\n");
+    let dir = strict_typed("architecture", "# Architecture\n\ntext\n");
     assert_check(
         dir.path(),
         &[],
         &["a.md:1:1: missing-section section `## Code map` is missing"],
     );
-    let dir = typed("architecture", "# Overview\n\ntext\n\n## Code map\n");
+    let dir = strict_typed("architecture", "# Overview\n\ntext\n\n## Code map\n");
     assert_check(
         dir.path(),
         &[],
@@ -809,7 +840,7 @@ fn architecture_requires_a_code_map_section() {
 
 #[test]
 fn architecture_requires_a_paragraph_under_the_title() {
-    let dir = typed("architecture", "# Architecture\n\n## Code map\n");
+    let dir = strict_typed("architecture", "# Architecture\n\n## Code map\n");
     assert_check(
         dir.path(),
         &[],
@@ -819,7 +850,7 @@ fn architecture_requires_a_paragraph_under_the_title() {
 
 #[test]
 fn architecture_optional_sections_are_ordered_when_present() {
-    let dir = typed(
+    let dir = strict_typed(
         "architecture",
         "# Architecture\n\ntext\n\n## Invariants\n\n## Code map\n",
     );
@@ -832,7 +863,7 @@ fn architecture_optional_sections_are_ordered_when_present() {
 
 #[test]
 fn contributing_requires_its_mandatory_sections() {
-    let dir = typed("contributing", "# Contributing\n\ntext\n");
+    let dir = strict_typed("contributing", "# Contributing\n\ntext\n");
     assert_check_unordered(
         dir.path(),
         &[
@@ -841,7 +872,7 @@ fn contributing_requires_its_mandatory_sections() {
             "a.md:1:1: missing-section section `## Submitting changes` is missing",
         ],
     );
-    let dir = typed(
+    let dir = strict_typed(
         "contributing",
         &CONTRIBUTING_OK.replace("\n## Submitting changes\n", ""),
     );
@@ -854,7 +885,7 @@ fn contributing_requires_its_mandatory_sections() {
 
 #[test]
 fn contributing_requires_code_blocks_in_setup_and_tests_sections() {
-    let dir = typed(
+    let dir = strict_typed(
         "contributing",
         "# Contributing\n\ntext\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\njust prose\n\n## Submitting changes\n",
     );
@@ -863,7 +894,7 @@ fn contributing_requires_code_blocks_in_setup_and_tests_sections() {
         &[],
         &["a.md:14:1: missing-content section `## Running tests` needs a code block"],
     );
-    let dir = typed(
+    let dir = strict_typed(
         "contributing",
         "# Contributing\n\ntext\n\n## Development setup\n\nprose\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n",
     );
@@ -876,7 +907,7 @@ fn contributing_requires_code_blocks_in_setup_and_tests_sections() {
 
 #[test]
 fn contributing_requires_a_paragraph_under_the_title() {
-    let dir = typed(
+    let dir = strict_typed(
         "contributing",
         "# Contributing\n\n## Development setup\n\n```sh\nx\n```\n\n## Running tests\n\n```sh\ny\n```\n\n## Submitting changes\n",
     );
@@ -889,7 +920,7 @@ fn contributing_requires_a_paragraph_under_the_title() {
 
 #[test]
 fn contributing_sections_must_be_in_template_order() {
-    let dir = typed(
+    let dir = strict_typed(
         "contributing",
         "# Contributing\n\ntext\n\n## Running tests\n\n```sh\ny\n```\n\n## Development setup\n\n```sh\nx\n```\n\n## Submitting changes\n",
     );
@@ -939,7 +970,7 @@ fn new_architecture_and_contributing_write_clean_templates() {
             content.starts_with(&format!("---\ntype: {doc_type}\n---\n")),
             "{content}"
         );
-        assert!(!content.contains("<!--"), "markers stripped: {content}");
+        assert_only_prompts(&content);
         assert!(!content.contains("{{"), "no placeholders: {content}");
         let lines: Vec<&str> = content.lines().collect();
         for heading in headings {
@@ -998,4 +1029,414 @@ fn every_builtin_new_output_passes_fmt_check() {
             "{doc_type} output is not formatted, stderr: {stderr}, content:\n{content}"
         );
     }
+}
+
+// --- flexible (default) checking of built-in types ---
+
+const ORDERED_LIST_TYPES: [&str; 2] = ["tutorial", "how-to"];
+const PARAGRAPH_TYPES: [&str; 6] = [
+    "reference",
+    "explanation",
+    "readme",
+    "architecture",
+    "contributing",
+    "adr",
+];
+
+const NO_H1: &str = "a.md:1:1: missing-section the doc has no top-level title (`# ...`)";
+
+#[test]
+fn flexible_tutorial_and_how_to_need_only_an_h1_and_an_ordered_list() {
+    for doc_type in ORDERED_LIST_TYPES {
+        for body in [
+            "# Anything at all\n\n1. a\n",
+            "# T\n\n## Whatever\n\n### Deeper\n\n1. a\n",
+            "# T\n\n## Steps\n\n- a\n\n## Later\n\n1. a\n",
+        ] {
+            let dir = typed(doc_type, body);
+            assert_check(dir.path(), &[], &[]);
+        }
+    }
+}
+
+#[test]
+fn flexible_tutorial_and_how_to_without_an_ordered_list_are_reported_at_the_h1() {
+    for doc_type in ORDERED_LIST_TYPES {
+        let dir = typed(doc_type, "# T\n\ntext\n\n## Steps\n\n- a\n");
+        assert_check(
+            dir.path(),
+            &[],
+            &["a.md:4:1: missing-content the doc needs an ordered list below its title"],
+        );
+    }
+}
+
+#[test]
+fn flexible_tutorial_and_how_to_without_an_h1_are_reported() {
+    for doc_type in ORDERED_LIST_TYPES {
+        let dir = typed(doc_type, "## Steps\n\n1. a\n");
+        assert_check(dir.path(), &[], &[NO_H1]);
+    }
+}
+
+#[test]
+fn flexible_paragraph_types_need_only_an_h1_and_a_paragraph() {
+    for doc_type in PARAGRAPH_TYPES {
+        for body in [
+            "# Anything at all\n\ntext\n",
+            "# T\n\n## Whatever\n\n### Deeper\n\ntext\n",
+        ] {
+            let dir = typed(doc_type, body);
+            let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
+            assert_eq!(
+                (code, stdout.as_str()),
+                (Some(0), ""),
+                "type {doc_type}, body {body:?}, stderr: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flexible_paragraph_types_without_a_paragraph_are_reported_at_the_h1() {
+    for doc_type in PARAGRAPH_TYPES {
+        let dir = typed(doc_type, "# T\n\n- a\n\n## Sub\n\n```\ncode\n```\n");
+        let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
+        assert_eq!(
+            stdout, "a.md:4:1: missing-content the doc needs a paragraph below its title\n",
+            "type {doc_type}, stderr: {stderr}"
+        );
+        assert_eq!(code, Some(1), "type {doc_type}");
+    }
+}
+
+#[test]
+fn flexible_paragraph_types_without_an_h1_are_reported() {
+    for doc_type in PARAGRAPH_TYPES {
+        let dir = typed(doc_type, "text\n\n## Sub\n\nmore\n");
+        let (_, stdout, stderr) = docsin(dir.path(), &["check"]);
+        assert_eq!(
+            stdout,
+            format!("{NO_H1}\n"),
+            "type {doc_type}, stderr: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn flexible_mode_requires_no_other_sections_and_no_order() {
+    let cases = [
+        // Out of the full template's order, with its sections missing.
+        (
+            "how-to",
+            "# Deploying\n\n## Troubleshooting\n\n## Steps\n\n1. a\n\n## Prerequisites\n",
+        ),
+        ("readme", "# n\n\ntext\n"),
+        (
+            "readme",
+            "# n\n\ntext\n\n## Usage\n\nprose\n\n## Installation\n",
+        ),
+        ("adr", "# Use Rust\n\nWe will.\n"),
+        ("architecture", "# Overview\n\ntext\n\n## Invariants\n"),
+        (
+            "contributing",
+            "# How to help\n\ntext\n\n## Running tests\n\n## Development setup\n",
+        ),
+        (
+            "tutorial",
+            "# Learn\n\n1. a\n\n## Next steps\n\n## Before you start\n",
+        ),
+    ];
+    for (doc_type, body) in cases {
+        let dir = typed(doc_type, body);
+        let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(0), ""),
+            "type {doc_type}, body {body:?}, stderr: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn the_conforming_full_docs_also_pass_in_flexible_mode() {
+    let cases = [
+        ("tutorial", "# T\n\nintro\n\n## Steps\n\n1. a\n"),
+        ("how-to", "# How to x\n\n## Steps\n\n1. a\n"),
+        ("reference", "# R\n\ntext\n"),
+        (
+            "readme",
+            "# n\n\ntext\n\n## Installation\n\n## Usage\n\n```sh\nx\n```\n",
+        ),
+        (
+            "adr",
+            "# 1. Use X\n\n## Status\n\nA\n\n## Context\n\nc\n\n## Decision\n\nd\n\n## Consequences\n\ne\n",
+        ),
+        ("contributing", CONTRIBUTING_OK),
+    ];
+    for (doc_type, body) in cases {
+        let dir = typed(doc_type, body);
+        assert_check(dir.path(), &[], &[]);
+    }
+}
+
+// --- opting in to strict ---
+
+#[test]
+fn strict_true_applies_the_full_template_to_every_builtin_type() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "docsin.toml", STRICT_ALL);
+    write(
+        dir.path(),
+        "h.md",
+        &format!("{}# Deploying\n\n1. a\n", fm("how-to")),
+    );
+    write(
+        dir.path(),
+        "r.md",
+        &format!("{}# n\n\ntext\n", fm("readme")),
+    );
+    assert_check_unordered(
+        dir.path(),
+        &[
+            "h.md:1:1: missing-section section `# How to {{goal}}` is missing",
+            "h.md:1:1: missing-section section `## Steps` is missing",
+            "r.md:1:1: missing-section section `## Installation` is missing",
+            "r.md:1:1: missing-section section `## Usage` is missing",
+        ],
+    );
+}
+
+#[test]
+fn a_strict_list_applies_only_to_the_listed_types() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "docsin.toml", "strict = [\"readme\"]\n");
+    write(
+        dir.path(),
+        "r.md",
+        &format!("{}# n\n\ntext\n", fm("readme")),
+    );
+    write(
+        dir.path(),
+        "h.md",
+        &format!(
+            "{}# Deploying\n\n## Troubleshooting\n\n1. a\n",
+            fm("how-to")
+        ),
+    );
+    assert_check_unordered(
+        dir.path(),
+        &[
+            "r.md:1:1: missing-section section `## Installation` is missing",
+            "r.md:1:1: missing-section section `## Usage` is missing",
+        ],
+    );
+}
+
+#[test]
+fn a_strict_list_with_several_types() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "docsin.toml",
+        "strict = [\"readme\", \"adr\"]\n",
+    );
+    write(
+        dir.path(),
+        "r.md",
+        &format!("{}# n\n\ntext\n", fm("readme")),
+    );
+    write(
+        dir.path(),
+        "d.md",
+        &format!("{}# Use Rust\n\nok\n", fm("adr")),
+    );
+    write(
+        dir.path(),
+        "x.md",
+        &format!("{}# X\n\nok\n", fm("reference")),
+    );
+    assert_check_unordered(
+        dir.path(),
+        &[
+            "d.md:1:1: missing-section section `# {{number}}. {{title}}` is missing",
+            "d.md:1:1: missing-section section `## Status` is missing",
+            "d.md:1:1: missing-section section `## Context` is missing",
+            "d.md:1:1: missing-section section `## Decision` is missing",
+            "d.md:1:1: missing-section section `## Consequences` is missing",
+            "r.md:1:1: missing-section section `## Installation` is missing",
+            "r.md:1:1: missing-section section `## Usage` is missing",
+        ],
+    );
+}
+
+// --- project templates are always enforced as written ---
+
+#[test]
+fn project_templates_are_enforced_in_full_whatever_the_strict_setting() {
+    let template = "---\ntype: how-to\n---\n# Guide\n\n## Do it <!-- requires: unordered-list -->\n\n## After\n";
+    let body = "# Guide\n\n## After\n\n## Do it\n\n1. a\n";
+    for config in [None, Some("strict = [\"readme\"]\n"), Some(STRICT_ALL)] {
+        let dir = typed("how-to", body);
+        write(dir.path(), ".docsin/templates/how-to.md", template);
+        if let Some(config) = config {
+            write(dir.path(), "docsin.toml", config);
+        }
+        let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
+        let mut got: Vec<&str> = stdout.lines().collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                "a.md:8:1: missing-content section `## Do it` needs an unordered list",
+                "a.md:8:1: section-order section `## Do it` should come before `## After`",
+            ],
+            "config {config:?}, stderr: {stderr}"
+        );
+        assert_eq!(code, Some(1), "config {config:?}");
+    }
+}
+
+// --- suggestion prompts ---
+
+/// Each built-in type with `--set` values for its placeholders, and the core
+/// content a writer adds to satisfy flexible checking.
+const NEW_CASES: [(&str, &[&str], &str); 8] = [
+    ("tutorial", &["title=T"], "\n1. Do it\n"),
+    ("how-to", &["goal=deploy"], "\n1. Do it\n"),
+    ("reference", &["title=R"], "\nSome text.\n"),
+    ("explanation", &["title=E"], "\nSome text.\n"),
+    ("readme", &["name=n"], "\nSome text.\n"),
+    ("adr", &["number=1", "title=Use X"], "\nSome text.\n"),
+    ("architecture", &[], "\nSome text.\n"),
+    ("contributing", &[], "\nSome text.\n"),
+];
+
+fn new_doc(dir: &Path, doc_type: &str, sets: &[&str], file: &str) -> String {
+    let mut args = vec!["new", doc_type, file];
+    for set in sets {
+        args.extend(["--set", set]);
+    }
+    let (code, stdout, stderr) = docsin(dir, &args);
+    assert_eq!(code, Some(0), "{doc_type}, stderr: {stderr}");
+    assert_eq!(stdout, "");
+    fs::read_to_string(dir.join(file)).unwrap()
+}
+
+#[test]
+fn new_writes_suggestion_prompts_for_every_builtin_type() {
+    for (doc_type, sets, _) in NEW_CASES {
+        let dir = tempfile::tempdir().unwrap();
+        let content = new_doc(dir.path(), doc_type, sets, "out.md");
+        assert!(
+            content
+                .lines()
+                .any(|l| l.trim_start().starts_with("<!-- docsin:")),
+            "{doc_type}: no `<!-- docsin:` prompt in:\n{content}"
+        );
+        assert_only_prompts(&content);
+        assert!(
+            content.starts_with(&format!("---\ntype: {doc_type}\n---\n")),
+            "{content}"
+        );
+    }
+}
+
+#[test]
+fn generated_docs_pass_flexible_check_once_the_core_is_added_with_prompts_left_in() {
+    for (doc_type, sets, core) in NEW_CASES {
+        let dir = tempfile::tempdir().unwrap();
+        let content = new_doc(dir.path(), doc_type, sets, "out.md");
+        fs::write(dir.path().join("out.md"), format!("{content}{core}")).unwrap();
+        let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(0), ""),
+            "{doc_type}, stderr: {stderr}, content:\n{content}{core}"
+        );
+    }
+}
+
+#[test]
+fn a_fresh_flexible_how_to_needs_only_an_ordered_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let content = new_doc(dir.path(), "how-to", &[], "g.md");
+    let h1 = content
+        .lines()
+        .position(|l| l.starts_with("# "))
+        .expect("an H1")
+        + 1;
+    assert_check(
+        dir.path(),
+        &[],
+        &[&format!(
+            "g.md:{h1}:1: missing-content the doc needs an ordered list below its title"
+        )],
+    );
+}
+
+#[test]
+fn prompts_are_never_findings_in_either_mode() {
+    for strict in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        if strict {
+            write(dir.path(), "docsin.toml", STRICT_ALL);
+        }
+        for (doc_type, sets, _) in NEW_CASES {
+            new_doc(dir.path(), doc_type, sets, &format!("{doc_type}.md"));
+        }
+        let (code, stdout, stderr) = docsin(dir.path(), &["check"]);
+        assert_ne!(code, Some(2), "strict {strict}, stderr: {stderr}");
+        for line in stdout.lines() {
+            assert!(
+                !line.contains("docsin:") && !line.contains("<!--"),
+                "strict {strict}: a prompt surfaced as a finding: {line}"
+            );
+            let (_, rest) = line.split_once(": ").unwrap();
+            assert!(
+                rest.starts_with("missing-content ") || rest.starts_with("missing-section "),
+                "strict {strict}: unexpected finding about a fresh doc: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_prompt_does_not_count_as_a_paragraph() {
+    let dir = typed("reference", "# R\n\n<!-- docsin: say what this is -->\n");
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:4:1: missing-content the doc needs a paragraph below its title"],
+    );
+}
+
+#[test]
+fn hand_written_prompts_in_a_project_typed_doc_are_not_findings() {
+    let dir = typed(
+        "memo",
+        "# Memo\n\n<!-- docsin: who is this for? -->\n\ntext\n\n## Notes\n\n<!-- docsin: anything else -->\n",
+    );
+    write(
+        dir.path(),
+        ".docsin/templates/memo.md",
+        "---\ntype: memo\n---\n# Memo <!-- requires: paragraph -->\n\n## Notes <!-- optional -->\n",
+    );
+    assert_check(dir.path(), &[], &[]);
+}
+
+#[test]
+fn flexible_content_counts_only_below_the_first_title() {
+    let dir = typed("reference", "Intro text above the title.\n\n# T\n\n- a\n");
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:6:1: missing-content the doc needs a paragraph below its title"],
+    );
+    let dir = typed("how-to", "1. a list above the title\n\n# T\n\ntext\n");
+    assert_check(
+        dir.path(),
+        &[],
+        &["a.md:6:1: missing-content the doc needs an ordered list below its title"],
+    );
 }

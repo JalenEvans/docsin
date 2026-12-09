@@ -22,6 +22,14 @@ exclude = []
 # docs/adr/*.md or doc/adr/*.md (adr). Set to false to turn this off.
 conventions = true
 
+# Built-in types are checked flexibly by default: a title, plus an ordered
+# list (tutorial, how-to) or a paragraph (the rest) below it, before any other
+# top-level heading.
+# To check every section of their full templates, in order, make them strict:
+# `true` for every built-in type, or a list of types. Project templates are
+# always checked as written.
+# strict = ["readme", "adr"]
+
 # Assign doc types by path. Patterns are globs over paths relative to this
 # file (`*` stays in one directory, `**` crosses any number); the last
 # matching pattern wins. Use "none" to leave matching docs untyped.

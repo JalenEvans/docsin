@@ -4,6 +4,23 @@ All notable changes to docsin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Built-in templates include `<!-- docsin: ... -->` suggestion prompts, which
+  `docsin new` writes and `check` ignores.
+
+### Changed
+
+- Built-in templates are checked flexibly by default: only a title and the
+  type's core content (an ordered list for `tutorial` and `how-to`, a
+  paragraph otherwise). Opt into the full templates with `strict = true` or a
+  list of types such as `strict = ["readme", "adr"]` in `docsin.toml`. Project
+  templates are always checked as written. Baseline entries recorded under
+  v0.1.0 for structure findings the flexible default no longer reports simply
+  stop matching (set `strict` to keep the old checks).
+
 ## [0.1.0] - 2026-12-09
 
 First release.
@@ -39,4 +56,5 @@ First release.
 - CI integrations: a GitHub Action, an Azure Pipelines step template and
   pre-commit hooks.
 
+[Unreleased]: https://github.com/JalenEvans/docsin/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/JalenEvans/docsin/releases/tag/v0.1.0
