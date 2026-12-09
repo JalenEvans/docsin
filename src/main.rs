@@ -44,8 +44,9 @@ enum Command {
         /// Patterns use .gitignore syntax, are matched relative to the current
         /// directory, and only apply below it: `check ../other --exclude
         /// drafts/` excludes nothing under ../other. An excluded directory
-        /// skips everything inside it. Paths passed explicitly are always
-        /// checked.
+        /// skips everything inside it. Explicitly passed files and directories
+        /// are always checked; the contents of a passed directory still follow
+        /// excludes.
         ///
         /// A `docsin.toml` at the repository root (or the current directory
         /// outside a repository) can also list patterns, matched relative to
@@ -61,8 +62,16 @@ enum Command {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
+    /// `path:line:col: rule message` lines
     Human,
+    /// A JSON array of findings
     Json,
+    /// GitHub Actions `::error` workflow commands
+    Github,
+    /// Azure Pipelines `##vso[task.logissue]` logging commands
+    Azure,
+    /// A SARIF 2.1.0 log
+    Sarif,
 }
 
 fn main() -> ExitCode {
@@ -115,6 +124,9 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             let out = match format {
                 Format::Human => report::human(&findings),
                 Format::Json => report::json(&findings),
+                Format::Github => report::github(&findings),
+                Format::Azure => report::azure(&findings),
+                Format::Sarif => report::sarif(&findings),
             };
             let mut stdout = std::io::stdout().lock();
             stdout
