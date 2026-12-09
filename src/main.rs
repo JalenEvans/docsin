@@ -5,6 +5,7 @@ mod config;
 mod discover;
 mod format;
 mod frontmatter;
+mod lang;
 mod markdown;
 mod paths;
 mod report;

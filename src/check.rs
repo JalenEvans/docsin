@@ -1,5 +1,5 @@
-//! Per-file checks: the `missing-target` and `missing-anchor` link checks,
-//! and template structure checks for typed docs.
+//! Per-file checks: the `missing-target`, `missing-anchor` and
+//! `missing-symbol` link checks, and template structure checks for typed docs.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -10,9 +10,14 @@ use anyhow::Context;
 use percent_encoding::percent_decode_str;
 
 use crate::frontmatter::{self, FrontMatter};
+use crate::lang::{self, Language, SymbolIndex};
 use crate::markdown::{self, Document, Link};
 use crate::templates::Templates;
 use crate::{paths, slug, structure};
+
+/// A code reference suffix selecting a symbol's body; it resolves like the
+/// symbol itself.
+const BODY_SUFFIX: &str = "?body";
 
 pub struct Finding {
     /// The file's path relative to the working directory, as printed.
@@ -70,6 +75,8 @@ pub struct Checker {
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
     /// Heading slugs per normalized Markdown path.
     slugs: HashMap<PathBuf, HashSet<String>>,
+    /// Symbols per normalized source path.
+    symbols: HashMap<PathBuf, SymbolIndex>,
 }
 
 impl Checker {
@@ -80,6 +87,7 @@ impl Checker {
             templates,
             listings: HashMap::new(),
             slugs: HashMap::new(),
+            symbols: HashMap::new(),
         }
     }
 
@@ -175,7 +183,29 @@ impl Checker {
         let Some(fragment) = fragment.filter(|f| !f.is_empty()) else {
             return Ok(None);
         };
-        if !paths::is_markdown(&target) || !paths::fs_path(&target).is_file() {
+        if !paths::fs_path(&target).is_file() {
+            return Ok(None);
+        }
+        if let Some(language) = lang::for_path(&target) {
+            // A code reference: the fragment is a symbol path, optionally
+            // followed by `?body`.
+            let symbol = fragment.strip_suffix(BODY_SUFFIX).unwrap_or(fragment);
+            let decoded = percent_decode_str(symbol).decode_utf8_lossy();
+            let index = self.symbols_of(&target, language)?;
+            if index.resolve(symbol).next().is_some()
+                || index.resolve(decoded.as_ref()).next().is_some()
+            {
+                return Ok(None);
+            }
+            return Ok(Some((
+                "missing-symbol",
+                Message::default()
+                    .text(format!("symbol `{fragment}` not found in `"))
+                    .path(target)
+                    .text("`"),
+            )));
+        }
+        if !paths::is_markdown(&target) {
             return Ok(None);
         }
         let slugs = self.slugs_of(&target)?;
@@ -211,6 +241,21 @@ impl Checker {
             current.push(component);
         }
         true
+    }
+
+    /// The symbols in the source file at `path`, indexed once per run.
+    fn symbols_of(&mut self, path: &Path, language: &dyn Language) -> anyhow::Result<&SymbolIndex> {
+        if !self.symbols.contains_key(path) {
+            let shown = paths::display(path);
+            let bytes =
+                fs::read(paths::fs_path(path)).with_context(|| format!("cannot read `{shown}`"))?;
+            let source = String::from_utf8(bytes)
+                .with_context(|| format!("`{shown}` is not valid UTF-8"))?;
+            let index = lang::index(language, &source)
+                .with_context(|| format!("cannot index {} file `{shown}`", language.name()))?;
+            self.symbols.insert(path.to_path_buf(), index);
+        }
+        Ok(&self.symbols[path])
     }
 
     fn slugs_of(&mut self, path: &Path) -> anyhow::Result<&HashSet<String>> {
