@@ -18,7 +18,7 @@ cargo install --git https://github.com/JalenEvans/docsin --locked
 Or build from a checkout with `cargo build --release`.
 
 You need Rust 1.94 or newer and a C compiler (tree-sitter is built from
-source). Windows is not yet supported.
+source). Linux, macOS and Windows are supported.
 
 ## Quick start
 
@@ -53,6 +53,18 @@ Run `docsin <command> --help` for all options.
 | `missing-section`, `section-order`, `missing-content`, `unknown-type` | A typed doc that does not match its template. |
 | `missing-symbol` | A code reference to a symbol that is not in the file. |
 | `unlocked-reference`, `stale-reference` | A code reference that is not in `docsin.lock`, or whose code changed since it was accepted. |
+
+### Links
+
+- A relative path resolves from the linking file's directory. A leading `/`
+  resolves from the current directory.
+- Paths are percent-decoded and any `?query` is ignored. A `#fragment` is
+  checked against GitHub-style heading anchors in Markdown targets, or against
+  symbols in `.cs` targets.
+- Links with a URL scheme (`https:`, `mailto:` and so on) and `//host` links
+  are skipped. docsin never uses the network.
+- Paths always use `/`. A backslash is never a separator, on any OS.
+- Target existence is case-sensitive on every OS.
 
 ### Formatting
 
