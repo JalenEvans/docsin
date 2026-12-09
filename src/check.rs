@@ -1,4 +1,5 @@
-//! The `missing-target` and `missing-anchor` link checks.
+//! Per-file checks: the `missing-target` and `missing-anchor` link checks,
+//! and template structure checks for typed docs.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -8,9 +9,10 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::Context;
 use percent_encoding::percent_decode_str;
 
-use crate::markdown::{self, Link};
-use crate::paths;
-use crate::slug;
+use crate::frontmatter::{self, FrontMatter};
+use crate::markdown::{self, Document, Link};
+use crate::templates::Templates;
+use crate::{paths, slug, structure};
 
 pub struct Finding {
     /// The file's path relative to the working directory, as printed.
@@ -63,6 +65,7 @@ impl Message {
 pub struct Checker {
     cwd: PathBuf,
     boundary: PathBuf,
+    templates: Templates,
     /// Entry names per directory, or `None` when it cannot be listed.
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
     /// Heading slugs per normalized Markdown path.
@@ -70,29 +73,53 @@ pub struct Checker {
 }
 
 impl Checker {
-    pub fn new(cwd: PathBuf, boundary: PathBuf) -> Self {
+    pub fn new(cwd: PathBuf, boundary: PathBuf, templates: Templates) -> Self {
         Self {
             cwd,
             boundary,
+            templates,
             listings: HashMap::new(),
             slugs: HashMap::new(),
         }
     }
 
-    /// Checks every link in `path`, whose printed form is `shown`.
+    /// Checks every link in `path`, whose printed form is `shown`, and, when
+    /// its front matter names a `type`, its structure against that template.
     pub fn check_file(&mut self, shown: &str, path: &Path) -> anyhow::Result<Vec<Finding>> {
-        let source = read(path)?;
+        let (source, front) = read(path)?;
         let doc = markdown::parse(&source);
         self.slugs
             .entry(path.to_path_buf())
-            .or_insert_with(|| slug::unique_slugs(doc.headings.iter().map(String::as_str)));
+            .or_insert_with(|| heading_slugs(&doc));
 
-        let boundary_path = self.boundary_display(path);
-        let mut findings = Vec::new();
+        let mut issues = Vec::new();
         for link in &doc.links {
             if let Some((rule, message)) = self.check_link(path, link)? {
-                let (line, column) = markdown::position(&source, link.offset);
-                findings.push(Finding {
+                issues.push((link.offset, rule, message));
+            }
+        }
+        if let Some(doc_type) = front.and_then(|front| front.doc_type) {
+            match self.templates.get(&doc_type.name) {
+                Some(template) => {
+                    for issue in structure::check(template, &doc, source.len()) {
+                        let message = Message::default().text(issue.message);
+                        issues.push((issue.offset, issue.rule, message));
+                    }
+                }
+                None => issues.push((
+                    doc_type.offset,
+                    "unknown-type",
+                    Message::default().text(format!("no template for type `{}`", doc_type.name)),
+                )),
+            }
+        }
+
+        let boundary_path = self.boundary_display(path);
+        Ok(issues
+            .into_iter()
+            .map(|(offset, rule, message)| {
+                let (line, column) = markdown::position(&source, offset);
+                Finding {
                     path: shown.to_owned(),
                     boundary_path: boundary_path.clone(),
                     line,
@@ -100,10 +127,9 @@ impl Checker {
                     rule,
                     message: message.render(paths::display),
                     boundary_message: message.render(|p| self.boundary_display(p)),
-                });
-            }
-        }
-        Ok(findings)
+                }
+            })
+            .collect())
     }
 
     /// Displays a normalized (cwd-relative) path relative to the boundary.
@@ -189,24 +215,32 @@ impl Checker {
 
     fn slugs_of(&mut self, path: &Path) -> anyhow::Result<&HashSet<String>> {
         if !self.slugs.contains_key(path) {
-            let doc = markdown::parse(&read(path)?);
-            let slugs = slug::unique_slugs(doc.headings.iter().map(String::as_str));
-            self.slugs.insert(path.to_path_buf(), slugs);
+            let doc = markdown::parse(&read(path)?.0);
+            self.slugs.insert(path.to_path_buf(), heading_slugs(&doc));
         }
         Ok(&self.slugs[path])
     }
 }
 
+fn heading_slugs(doc: &Document) -> HashSet<String> {
+    slug::unique_slugs(doc.headings.iter().map(|h| h.text.as_str()))
+}
+
 /// Reads a Markdown file, dropping a leading byte order mark so it neither
-/// hides a first-line heading nor shifts first-line columns.
-fn read(path: &Path) -> anyhow::Result<String> {
+/// hides a first-line heading nor shifts first-line columns. Front matter is
+/// returned separately and blanked out of the source, keeping offsets.
+fn read(path: &Path) -> anyhow::Result<(String, Option<FrontMatter>)> {
     let bytes = fs::read(paths::fs_path(path))
         .with_context(|| format!("cannot read `{}`", paths::display(path)))?;
     let source = String::from_utf8(bytes)
         .with_context(|| format!("`{}` is not valid UTF-8", paths::display(path)))?;
-    Ok(match source.strip_prefix('\u{feff}') {
+    let source = match source.strip_prefix('\u{feff}') {
         Some(rest) => rest.to_owned(),
         None => source,
+    };
+    Ok(match frontmatter::parse(&source) {
+        Some(front) => (frontmatter::mask(&source, &front), Some(front)),
+        None => (source, None),
     })
 }
 

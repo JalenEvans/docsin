@@ -2,19 +2,24 @@ mod baseline;
 mod check;
 mod config;
 mod discover;
+mod frontmatter;
 mod markdown;
 mod paths;
 mod report;
 mod slug;
+mod structure;
+mod templates;
 
+use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use check::{Checker, Finding};
+use templates::Templates;
 
 /// No findings.
 const EXIT_CLEAN: u8 = 0;
@@ -57,6 +62,25 @@ enum Command {
     Baseline {
         #[command(flatten)]
         inputs: Inputs,
+    },
+    /// Create a doc from the template for a type
+    ///
+    /// Writes the template for TYPE (built-in, or from .docsin/templates at
+    /// the repository root) to PATH, with template markers removed and
+    /// `{{name}}` placeholders filled in from --set. Parent directories are
+    /// created; an existing file is never replaced.
+    New {
+        /// Doc type, such as how-to, tutorial, reference, explanation, readme
+        /// or adr
+        #[arg(value_name = "TYPE")]
+        doc_type: String,
+
+        /// File to create
+        path: PathBuf,
+
+        /// Fill in a placeholder (repeatable); unset ones stay as `{{name}}`
+        #[arg(long, value_name = "KEY=VALUE", value_parser = key_value)]
+        set: Vec<(String, String)>,
     },
 }
 
@@ -161,6 +185,14 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             baseline::write(&boundary, &findings)?;
             Ok(EXIT_CLEAN)
         }
+        Command::New {
+            doc_type,
+            path,
+            set,
+        } => {
+            new_doc(&doc_type, &path, set)?;
+            Ok(EXIT_CLEAN)
+        }
     }
 }
 
@@ -168,13 +200,11 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
 /// the findings, fully ordered by printed path, line, column, rule and
 /// message.
 fn find(inputs: &Inputs) -> anyhow::Result<(PathBuf, Vec<Finding>)> {
-    // Canonical so absolute inputs (also canonicalized) compare equal.
-    let cwd = std::env::current_dir()
-        .and_then(std::fs::canonicalize)
-        .context("cannot read the working directory")?;
+    let cwd = current_dir()?;
     let boundary = discover::boundary(&cwd);
+    let templates = Templates::load(&boundary)?;
     let files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
-    let mut checker = Checker::new(cwd, boundary.clone());
+    let mut checker = Checker::new(cwd, boundary.clone(), templates);
     let mut findings = Vec::new();
     for (shown, path) in &files {
         findings.extend(checker.check_file(shown, path)?);
@@ -196,4 +226,50 @@ fn find(inputs: &Inputs) -> anyhow::Result<(PathBuf, Vec<Finding>)> {
             ))
     });
     Ok((boundary, findings))
+}
+
+/// The working directory, canonical so absolute inputs (also canonicalized)
+/// compare equal.
+fn current_dir() -> anyhow::Result<PathBuf> {
+    std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .context("cannot read the working directory")
+}
+
+/// Writes a new doc at `path` from the template for `doc_type`, refusing to
+/// replace an existing file.
+fn new_doc(doc_type: &str, path: &Path, set: Vec<(String, String)>) -> anyhow::Result<()> {
+    let boundary = discover::boundary(&current_dir()?);
+    let templates = Templates::load(&boundary)?;
+    let template = templates
+        .get(doc_type)
+        .ok_or_else(|| anyhow!("no template for type `{doc_type}`"))?;
+    let content = template.render(&set.into_iter().collect());
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create `{}`", parent.display()))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("cannot create `{}`", path.display()))?;
+    let written = file.write_all(content.as_bytes());
+    drop(file);
+    if written.is_err() {
+        // Do not leave a partial doc behind.
+        let _ = fs::remove_file(path);
+    }
+    written.with_context(|| format!("cannot write `{}`", path.display()))
+}
+
+/// Parses a `--set` value of the form `key=value`.
+fn key_value(arg: &str) -> Result<(String, String), String> {
+    let (key, value) = arg
+        .split_once('=')
+        .ok_or_else(|| format!("expected KEY=VALUE, got `{arg}`"))?;
+    if key.is_empty() {
+        return Err(format!("expected KEY=VALUE, got `{arg}`"));
+    }
+    Ok((key.to_owned(), value.to_owned()))
 }
