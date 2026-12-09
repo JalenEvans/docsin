@@ -11,17 +11,29 @@ use ignore::{Match, WalkBuilder};
 
 use crate::{config, paths};
 
+/// The repository root containing `cwd` (the nearest ancestor with `.git`),
+/// or `cwd` itself outside a repository. Ignore files, `docsin.toml` and the
+/// baseline are only read from here down.
+pub fn boundary(cwd: &Path) -> PathBuf {
+    cwd.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd)
+        .to_path_buf()
+}
+
 /// Returns the Markdown files under `inputs`, keyed and sorted by their
-/// printed path. `cwd` must be canonical. Explicit files and directories are
-/// always included; walks honor `.gitignore` (even outside a Git repository)
-/// and excludes, and skip hidden entries. With no inputs the working
-/// directory is walked, unless the rules above it ignore it.
+/// printed path. `cwd` must be canonical and `boundary` its [`boundary`].
+/// Explicit files and directories are always included; walks honor
+/// `.gitignore` (even outside a Git repository) and excludes, and skip hidden
+/// entries. With no inputs the working directory is walked, unless the rules
+/// above it ignore it.
 pub fn markdown_files(
     cwd: &Path,
+    boundary: &Path,
     inputs: &[PathBuf],
     excludes: &[String],
 ) -> anyhow::Result<BTreeMap<String, PathBuf>> {
-    let rules = Rules::new(cwd, excludes)?;
+    let rules = Rules::new(cwd, boundary, excludes)?;
     let mut files = BTreeMap::new();
     if inputs.is_empty() {
         if !rules.is_ignored(cwd) {
@@ -75,12 +87,8 @@ struct Rules {
 }
 
 impl Rules {
-    fn new(cwd: &Path, cli_excludes: &[String]) -> anyhow::Result<Self> {
-        let boundary = cwd
-            .ancestors()
-            .find(|dir| dir.join(".git").exists())
-            .unwrap_or(cwd)
-            .to_path_buf();
+    fn new(cwd: &Path, boundary: &Path, cli_excludes: &[String]) -> anyhow::Result<Self> {
+        let boundary = boundary.to_path_buf();
         let config = config::load(&boundary)?;
         let excludes = vec![
             exclude_matcher(cwd, cli_excludes, "--exclude")?,

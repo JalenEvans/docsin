@@ -13,15 +13,56 @@ use crate::paths;
 use crate::slug;
 
 pub struct Finding {
+    /// The file's path relative to the working directory, as printed.
     pub path: String,
+    /// The file's path relative to the boundary, as stored in the baseline.
+    pub boundary_path: String,
     pub line: usize,
     pub column: usize,
     pub rule: &'static str,
+    /// Printed text; any paths in it are relative to the working directory.
     pub message: String,
+    /// The same text with paths relative to the boundary, so it does not
+    /// depend on where `docsin` runs. Baseline entries match on it.
+    pub boundary_message: String,
+}
+
+/// A finding's message, whose embedded paths are rendered relative to either
+/// the working directory or the boundary.
+#[derive(Default)]
+struct Message(Vec<Part>);
+
+enum Part {
+    Text(String),
+    /// A normalized path relative to the working directory.
+    Path(PathBuf),
+}
+
+impl Message {
+    fn text(mut self, text: impl Into<String>) -> Self {
+        self.0.push(Part::Text(text.into()));
+        self
+    }
+
+    fn path(mut self, path: PathBuf) -> Self {
+        self.0.push(Part::Path(path));
+        self
+    }
+
+    fn render(&self, path: impl Fn(&Path) -> String) -> String {
+        self.0
+            .iter()
+            .map(|part| match part {
+                Part::Text(text) => text.clone(),
+                Part::Path(p) => path(p),
+            })
+            .collect()
+    }
 }
 
 pub struct Checker {
     cwd: PathBuf,
+    boundary: PathBuf,
     /// Entry names per directory, or `None` when it cannot be listed.
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
     /// Heading slugs per normalized Markdown path.
@@ -29,9 +70,10 @@ pub struct Checker {
 }
 
 impl Checker {
-    pub fn new(cwd: PathBuf) -> Self {
+    pub fn new(cwd: PathBuf, boundary: PathBuf) -> Self {
         Self {
             cwd,
+            boundary,
             listings: HashMap::new(),
             slugs: HashMap::new(),
         }
@@ -45,27 +87,35 @@ impl Checker {
             .entry(path.to_path_buf())
             .or_insert_with(|| slug::unique_slugs(doc.headings.iter().map(String::as_str)));
 
+        let boundary_path = self.boundary_display(path);
         let mut findings = Vec::new();
         for link in &doc.links {
             if let Some((rule, message)) = self.check_link(path, link)? {
                 let (line, column) = markdown::position(&source, link.offset);
                 findings.push(Finding {
                     path: shown.to_owned(),
+                    boundary_path: boundary_path.clone(),
                     line,
                     column,
                     rule,
-                    message,
+                    message: message.render(paths::display),
+                    boundary_message: message.render(|p| self.boundary_display(p)),
                 });
             }
         }
         Ok(findings)
     }
 
+    /// Displays a normalized (cwd-relative) path relative to the boundary.
+    fn boundary_display(&self, path: &Path) -> String {
+        paths::display(&paths::normalize(&self.boundary, &self.cwd.join(path)))
+    }
+
     fn check_link(
         &mut self,
         file: &Path,
         link: &Link,
-    ) -> anyhow::Result<Option<(&'static str, String)>> {
+    ) -> anyhow::Result<Option<(&'static str, Message)>> {
         let dest = link.dest.as_str();
         if dest.is_empty() || dest.starts_with("//") || has_scheme(dest) {
             return Ok(None);
@@ -90,7 +140,7 @@ impl Checker {
             if !self.exists(&target) {
                 return Ok(Some((
                     "missing-target",
-                    format!("link target `{dest}` does not exist"),
+                    Message::default().text(format!("link target `{dest}` does not exist")),
                 )));
             }
             target
@@ -109,10 +159,10 @@ impl Checker {
         }
         Ok(Some((
             "missing-anchor",
-            format!(
-                "anchor `#{fragment}` not found in `{}`",
-                paths::display(&target)
-            ),
+            Message::default()
+                .text(format!("anchor `#{fragment}` not found in `"))
+                .path(target)
+                .text("`"),
         )))
     }
 
