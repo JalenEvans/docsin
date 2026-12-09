@@ -1,14 +1,20 @@
 # Contributing
 
-## Requirements
+Thanks for helping improve docsin. This page covers how to build and test it,
+and what a change needs before it is merged.
 
-Rust 1.94 or newer (the minimum supported version) and a C compiler, because
-tree-sitter is built from source.
+## Development setup
 
-## Build, test and lint
+You need Rust 1.94 or newer (the minimum supported version) and a C compiler,
+because tree-sitter is built from source.
 
 ```sh
 cargo build
+```
+
+## Running tests
+
+```sh
 cargo test
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
@@ -21,7 +27,7 @@ cargo run -- check
 cargo run -- fmt --check
 ```
 
-## Tests
+### Test layout
 
 Integration tests live in `tests/*.rs`, one file per feature (for example
 `tests/baseline.rs`, `tests/fmt.rs` and `tests/staleness.rs`). Fixture trees
@@ -33,6 +39,11 @@ are under `tests/fixtures/`. They contain intentionally broken links, so
 Code references resolve symbols per language. To add one, implement the
 `Language` trait in a new module under `src/lang/` and list it in `LANGUAGES`
 in `src/lang/mod.rs`. `src/lang/csharp.rs` is the existing example.
+
+## Submitting changes
+
+Open a pull request. CI must pass, and docs must pass `cargo run -- check` and
+`cargo run -- fmt --check`.
 
 ## Releases
 

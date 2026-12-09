@@ -14,7 +14,7 @@ It checks that Markdown links and anchors resolve, that docs follow a
 template for their type, and that docs referencing code (C#) notice when
 that code changes. It also formats Markdown with [rumdl](https://github.com/rvben/rumdl).
 
-## Install
+## Installation
 
 Linux, macOS and Windows are supported.
 
@@ -43,7 +43,7 @@ cargo install --git https://github.com/JalenEvans/docsin --locked
 
 Or build from a checkout with `cargo build --release`.
 
-## Quick start
+## Usage
 
 ```sh
 docsin check                # check every Markdown file under the current directory
