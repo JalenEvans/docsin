@@ -11,7 +11,7 @@ use std::ops::Range;
 use anyhow::{Context, anyhow};
 use tree_sitter::{Node, Parser};
 
-use super::{Language, Symbol, SymbolIndex, SymbolKind};
+use super::{Language, Symbol, SymbolIndex};
 
 pub struct CSharp;
 
@@ -37,7 +37,7 @@ impl Language for CSharp {
             index: SymbolIndex::default(),
         };
         indexer.container(tree.root_node(), None, &[]);
-        indexer.comments(tree.root_node());
+        indexer.tokens(tree.root_node());
         Ok(indexer.index)
     }
 }
@@ -74,7 +74,7 @@ impl Indexer<'_> {
                     let mut path = types.to_vec();
                     path.push(name.to_owned());
                     let body = child.child_by_field_name("body");
-                    self.add(namespace, &path, SymbolKind::Type, child, body);
+                    self.add(namespace, &path, child, body);
                     self.primary_constructor(namespace, &path, child, body);
                     if let Some(body) = body {
                         self.container(body, namespace, &path);
@@ -83,21 +83,13 @@ impl Indexer<'_> {
                 // `extension_declaration` (C# 14 extension blocks) is
                 // intentionally not indexed yet: its members extend another
                 // type, and how docs should address them is undecided.
-                "delegate_declaration" => {
-                    self.member(namespace, types, SymbolKind::Type, child, None);
-                }
+                "delegate_declaration" => self.member(namespace, types, child, None),
                 // Members only exist inside a type.
                 _ if types.is_empty() && !is_transparent(child) => {}
-                "enum_member_declaration" => {
-                    self.member(namespace, types, SymbolKind::EnumMember, child, None);
-                }
-                "method_declaration" => {
+                "enum_member_declaration" => self.member(namespace, types, child, None),
+                "method_declaration" | "constructor_declaration" => {
                     let body = child.child_by_field_name("body");
-                    self.member(namespace, types, SymbolKind::Method, child, body);
-                }
-                "constructor_declaration" => {
-                    let body = child.child_by_field_name("body");
-                    self.member(namespace, types, SymbolKind::Constructor, child, body);
+                    self.member(namespace, types, child, body);
                 }
                 "property_declaration" => {
                     let body = child.child_by_field_name("accessors").or_else(|| {
@@ -105,19 +97,14 @@ impl Indexer<'_> {
                             .child_by_field_name("value")
                             .filter(|v| v.kind() == "arrow_expression_clause")
                     });
-                    self.member(namespace, types, SymbolKind::Property, child, body);
+                    self.member(namespace, types, child, body);
                 }
                 "event_declaration" => {
                     let body = child.child_by_field_name("accessors");
-                    self.member(namespace, types, SymbolKind::Event, child, body);
+                    self.member(namespace, types, child, body);
                 }
                 "field_declaration" | "event_field_declaration" => {
-                    let kind = if child.kind() == "field_declaration" {
-                        SymbolKind::Field
-                    } else {
-                        SymbolKind::Event
-                    };
-                    self.declarators(namespace, types, kind, child);
+                    self.declarators(namespace, types, child);
                 }
                 // Recovered syntax errors and preprocessor blocks can hold
                 // declarations of this same container.
@@ -145,14 +132,7 @@ impl Indexer<'_> {
         let header = self.signature(decl, body);
         let mut ctor = path.to_vec();
         ctor.push(path.last().cloned().unwrap_or_default());
-        self.push(
-            namespace,
-            &ctor,
-            SymbolKind::Constructor,
-            header.clone(),
-            header,
-            None,
-        );
+        self.push(namespace, &ctor, header.clone(), header);
         if decl.kind() != "record_declaration" {
             return;
         }
@@ -161,27 +141,14 @@ impl Indexer<'_> {
                 let mut property = path.to_vec();
                 property.push(name.to_owned());
                 let span = parameter.byte_range();
-                self.push(
-                    namespace,
-                    &property,
-                    SymbolKind::Property,
-                    span.clone(),
-                    span,
-                    None,
-                );
+                self.push(namespace, &property, span.clone(), span);
             }
         }
     }
 
     /// One symbol per variable declarator of a field or event field; each
     /// covers the whole declaration.
-    fn declarators(
-        &mut self,
-        namespace: Option<&str>,
-        types: &[String],
-        kind: SymbolKind,
-        decl: Node,
-    ) {
+    fn declarators(&mut self, namespace: Option<&str>, types: &[String], decl: Node) {
         for variables in named_children(decl).filter(|n| n.kind() == "variable_declaration") {
             for declarator in
                 named_children(variables).filter(|n| n.kind() == "variable_declarator")
@@ -189,7 +156,7 @@ impl Indexer<'_> {
                 if let Some(name) = self.name(declarator) {
                     let mut path = types.to_vec();
                     path.push(name.to_owned());
-                    self.add(namespace, &path, kind, decl, None);
+                    self.add(namespace, &path, decl, None);
                 }
             }
         }
@@ -200,39 +167,28 @@ impl Indexer<'_> {
         &mut self,
         namespace: Option<&str>,
         types: &[String],
-        kind: SymbolKind,
         decl: Node,
         body: Option<Node>,
     ) {
         if let Some(name) = self.name(decl) {
             let mut path = types.to_vec();
             path.push(name.to_owned());
-            self.add(namespace, &path, kind, decl, body);
+            self.add(namespace, &path, decl, body);
         }
     }
 
     /// A symbol for the declaration `decl` with optional `body`.
-    fn add(
-        &mut self,
-        namespace: Option<&str>,
-        path: &[String],
-        kind: SymbolKind,
-        decl: Node,
-        body: Option<Node>,
-    ) {
+    fn add(&mut self, namespace: Option<&str>, path: &[String], decl: Node, body: Option<Node>) {
         let signature = self.signature(decl, body);
-        let body = body.map(|b| b.byte_range());
-        self.push(namespace, path, kind, decl.byte_range(), signature, body);
+        self.push(namespace, path, decl.byte_range(), signature);
     }
 
     fn push(
         &mut self,
         namespace: Option<&str>,
         path: &[String],
-        kind: SymbolKind,
         span: Range<usize>,
         signature: Range<usize>,
-        body: Option<Range<usize>>,
     ) {
         let path = path.join(".");
         let mut paths = vec![path.clone()];
@@ -241,10 +197,8 @@ impl Indexer<'_> {
         }
         self.index.symbols.push(Symbol {
             paths,
-            kind,
             span,
             signature,
-            body,
         });
     }
 
@@ -257,15 +211,21 @@ impl Indexer<'_> {
         }
     }
 
-    /// Records every comment in the tree.
-    fn comments(&mut self, node: Node) {
+    /// Records every leaf token in source order, skipping comments and the
+    /// zero-width tokens inserted by error recovery.
+    fn tokens(&mut self, node: Node) {
         if node.kind() == "comment" {
-            self.index.comments.push(node.byte_range());
+            return;
+        }
+        if node.child_count() == 0 {
+            if !node.byte_range().is_empty() {
+                self.index.tokens.push(node.byte_range());
+            }
             return;
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            self.comments(child);
+            self.tokens(child);
         }
     }
 

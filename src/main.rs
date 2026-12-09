@@ -6,6 +6,7 @@ mod discover;
 mod format;
 mod frontmatter;
 mod lang;
+mod lock;
 mod markdown;
 mod paths;
 mod report;
@@ -13,6 +14,7 @@ mod slug;
 mod structure;
 mod templates;
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -64,6 +66,19 @@ enum Command {
     /// dropped. Each baseline entry then suppresses one matching finding in
     /// `check`.
     Baseline {
+        #[command(flatten)]
+        inputs: Inputs,
+    },
+    /// Record the code that docs reference in docsin.lock
+    ///
+    /// Fingerprints every resolvable code reference (such as
+    /// `[x](Svc.cs#Svc.Submit)`) in the selected docs and writes them to
+    /// docsin.lock at the repository root, or the current directory outside a
+    /// repository. Entries for the selected docs are replaced; entries for
+    /// other docs are kept. Once docsin.lock exists, `check` reports
+    /// references whose code changed since they were accepted, and references
+    /// that were never accepted.
+    Accept {
         #[command(flatten)]
         inputs: Inputs,
     },
@@ -174,7 +189,11 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             no_baseline,
             format,
         } => {
-            let (boundary, mut findings) = find(&inputs)?;
+            let Run {
+                boundary,
+                mut findings,
+                ..
+            } = find(&inputs, true)?;
             if !no_baseline {
                 findings = baseline::suppress(&boundary, findings)?;
             }
@@ -199,8 +218,12 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             })
         }
         Command::Baseline { inputs } => {
-            let (boundary, findings) = find(&inputs)?;
-            baseline::write(&boundary, &findings)?;
+            let run = find(&inputs, true)?;
+            baseline::write(&run.boundary, &run.findings)?;
+            Ok(EXIT_CLEAN)
+        }
+        Command::Accept { inputs } => {
+            accept(&inputs)?;
             Ok(EXIT_CLEAN)
         }
         Command::Fmt { inputs, check } => format_files(&inputs, check),
@@ -215,15 +238,34 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
     }
 }
 
-/// Discovers and checks the files `inputs` select. Returns the boundary and
-/// the findings, fully ordered by printed path, line, column, rule and
-/// message.
-fn find(inputs: &Inputs) -> anyhow::Result<(PathBuf, Vec<Finding>)> {
+/// The outcome of checking the selected docs.
+struct Run {
+    boundary: PathBuf,
+    /// Fully ordered by printed path, line, column, rule and message.
+    findings: Vec<Finding>,
+    /// The checked docs, relative to the boundary.
+    docs: HashSet<String>,
+    /// Every resolved code reference in the checked docs.
+    references: Vec<lock::Entry>,
+}
+
+/// Discovers and checks the files `inputs` select. With `staleness`, code
+/// references are also checked against docsin.lock if it exists.
+fn find(inputs: &Inputs, staleness: bool) -> anyhow::Result<Run> {
     let cwd = current_dir()?;
     let boundary = discover::boundary(&cwd);
     let templates = Templates::load(&boundary)?;
+    let lock = if staleness {
+        lock::load(&boundary)?
+    } else {
+        None
+    };
     let files = discover::markdown_files(&cwd, &boundary, &inputs.paths, &inputs.exclude)?;
-    let mut checker = Checker::new(cwd, boundary.clone(), templates);
+    let docs = files
+        .values()
+        .map(|path| paths::display(&paths::normalize(&boundary, &cwd.join(path))))
+        .collect();
+    let mut checker = Checker::new(cwd, boundary.clone(), templates, lock);
     let mut findings = Vec::new();
     for (shown, path) in &files {
         findings.extend(checker.check_file(shown, path)?);
@@ -244,7 +286,28 @@ fn find(inputs: &Inputs) -> anyhow::Result<(PathBuf, Vec<Finding>)> {
                 b.message.as_bytes(),
             ))
     });
-    Ok((boundary, findings))
+    Ok(Run {
+        boundary,
+        findings,
+        docs,
+        references: checker.into_references(),
+    })
+}
+
+/// Rewrites docsin.lock: the selected docs' entries are replaced by their
+/// current resolvable code references; other docs' entries are kept. With no
+/// PATHS, entries for docs that no longer exist are dropped too.
+fn accept(inputs: &Inputs) -> anyhow::Result<()> {
+    let run = find(inputs, false)?;
+    let existing = lock::load(&run.boundary)?.unwrap_or_default();
+    let prune_missing = inputs.paths.is_empty();
+    let mut entries: Vec<lock::Entry> = existing
+        .into_iter()
+        .filter(|entry| !run.docs.contains(&entry.doc))
+        .filter(|entry| !prune_missing || run.boundary.join(&entry.doc).is_file())
+        .collect();
+    entries.extend(run.references);
+    lock::write(&run.boundary, entries)
 }
 
 /// Formats the files `inputs` select. Every file is read and formatted before

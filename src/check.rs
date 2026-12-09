@@ -1,5 +1,6 @@
 //! Per-file checks: the `missing-target`, `missing-anchor` and
-//! `missing-symbol` link checks, and template structure checks for typed docs.
+//! `missing-symbol` link checks, staleness of code references against
+//! `docsin.lock`, and template structure checks for typed docs.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -11,6 +12,7 @@ use percent_encoding::percent_decode_str;
 
 use crate::frontmatter::{self, FrontMatter};
 use crate::lang::{self, Language, SymbolIndex};
+use crate::lock::{self, Mode};
 use crate::markdown::{self, Document, Link};
 use crate::templates::Templates;
 use crate::{paths, slug, structure};
@@ -75,12 +77,31 @@ pub struct Checker {
     listings: HashMap<PathBuf, Option<HashSet<OsString>>>,
     /// Heading slugs per normalized Markdown path.
     slugs: HashMap<PathBuf, HashSet<String>>,
-    /// Symbols per normalized source path.
-    symbols: HashMap<PathBuf, SymbolIndex>,
+    /// Text and symbols per normalized source path.
+    symbols: HashMap<PathBuf, (String, SymbolIndex)>,
+    /// Accepted fingerprints by doc, target, symbol and mode, when a lock
+    /// is in use; then resolved code references are checked against it.
+    lock: Option<HashMap<LockKey, String>>,
+    /// Every resolved code reference, as a lock entry.
+    references: Vec<lock::Entry>,
 }
 
+type LockKey = (String, String, String, Mode);
+
 impl Checker {
-    pub fn new(cwd: PathBuf, boundary: PathBuf, templates: Templates) -> Self {
+    /// `lock` holds the accepted references when staleness is checked.
+    pub fn new(
+        cwd: PathBuf,
+        boundary: PathBuf,
+        templates: Templates,
+        lock: Option<Vec<lock::Entry>>,
+    ) -> Self {
+        let lock = lock.map(|entries| {
+            entries
+                .into_iter()
+                .map(|e| ((e.doc, e.target, e.symbol, e.mode), e.fingerprint))
+                .collect()
+        });
         Self {
             cwd,
             boundary,
@@ -88,6 +109,8 @@ impl Checker {
             listings: HashMap::new(),
             slugs: HashMap::new(),
             symbols: HashMap::new(),
+            lock,
+            references: Vec::new(),
         }
     }
 
@@ -187,23 +210,7 @@ impl Checker {
             return Ok(None);
         }
         if let Some(language) = lang::for_path(&target) {
-            // A code reference: the fragment is a symbol path, optionally
-            // followed by `?body`.
-            let symbol = fragment.strip_suffix(BODY_SUFFIX).unwrap_or(fragment);
-            let decoded = percent_decode_str(symbol).decode_utf8_lossy();
-            let index = self.symbols_of(&target, language)?;
-            if index.resolve(symbol).next().is_some()
-                || index.resolve(decoded.as_ref()).next().is_some()
-            {
-                return Ok(None);
-            }
-            return Ok(Some((
-                "missing-symbol",
-                Message::default()
-                    .text(format!("symbol `{fragment}` not found in `"))
-                    .path(target)
-                    .text("`"),
-            )));
+            return self.check_code_reference(file, target, fragment, language);
         }
         if !paths::is_markdown(&target) {
             return Ok(None);
@@ -243,8 +250,88 @@ impl Checker {
         true
     }
 
-    /// The symbols in the source file at `path`, indexed once per run.
-    fn symbols_of(&mut self, path: &Path, language: &dyn Language) -> anyhow::Result<&SymbolIndex> {
+    /// Checks a code reference from `file` to the existing source file
+    /// `target`: the fragment is a symbol path, optionally followed by
+    /// `?body`. A resolved reference is recorded for `docsin accept` and,
+    /// when a lock was loaded, compared with it.
+    fn check_code_reference(
+        &mut self,
+        file: &Path,
+        target: PathBuf,
+        fragment: &str,
+        language: &dyn Language,
+    ) -> anyhow::Result<Option<(&'static str, Message)>> {
+        let (symbol, mode) = match fragment.strip_suffix(BODY_SUFFIX) {
+            Some(symbol) => (symbol, Mode::Body),
+            None => (fragment, Mode::Signature),
+        };
+        let decoded = percent_decode_str(symbol).decode_utf8_lossy();
+        let (source, index) = self.symbols_of(&target, language)?;
+        let fingerprint = lock::fingerprint(source, index, symbol, mode)
+            .or_else(|| lock::fingerprint(source, index, &decoded, mode));
+        let Some(fingerprint) = fingerprint else {
+            return Ok(Some((
+                "missing-symbol",
+                Message::default()
+                    .text(format!("symbol `{fragment}` not found in `"))
+                    .path(target)
+                    .text("`"),
+            )));
+        };
+
+        let reference = lock::Entry {
+            doc: self.boundary_display(file),
+            target: self.boundary_display(&target),
+            symbol: symbol.to_owned(),
+            mode,
+            fingerprint,
+        };
+        let finding = self.lock.as_ref().and_then(|lock| {
+            let key = (
+                reference.doc.clone(),
+                reference.target.clone(),
+                reference.symbol.clone(),
+                reference.mode,
+            );
+            match lock.get(&key) {
+                None => Some((
+                    "unlocked-reference",
+                    Message::default()
+                        .text(format!("reference `{symbol}` in `"))
+                        .path(target.clone())
+                        .text(format!(
+                            "` is not in {}; run `docsin accept`",
+                            lock::FILE_NAME
+                        )),
+                )),
+                Some(accepted) if *accepted != reference.fingerprint => Some((
+                    "stale-reference",
+                    Message::default()
+                        .text(format!("`{symbol}` in `"))
+                        .path(target.clone())
+                        .text(
+                            "` changed since it was accepted; review the doc and run `docsin accept`",
+                        ),
+                )),
+                Some(_) => None,
+            }
+        });
+        self.references.push(reference);
+        Ok(finding)
+    }
+
+    /// The resolved code references seen so far, for `docsin accept`.
+    pub fn into_references(self) -> Vec<lock::Entry> {
+        self.references
+    }
+
+    /// The text and symbols of the source file at `path`, indexed once per
+    /// run.
+    fn symbols_of(
+        &mut self,
+        path: &Path,
+        language: &dyn Language,
+    ) -> anyhow::Result<&(String, SymbolIndex)> {
         if !self.symbols.contains_key(path) {
             let shown = paths::display(path);
             let bytes =
@@ -253,7 +340,7 @@ impl Checker {
                 .with_context(|| format!("`{shown}` is not valid UTF-8"))?;
             let index = lang::index(language, &source)
                 .with_context(|| format!("cannot index {} file `{shown}`", language.name()))?;
-            self.symbols.insert(path.to_path_buf(), index);
+            self.symbols.insert(path.to_path_buf(), (source, index));
         }
         Ok(&self.symbols[path])
     }

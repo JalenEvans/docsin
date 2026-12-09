@@ -45,41 +45,25 @@ pub fn index(language: &dyn Language, source: &str) -> anyhow::Result<SymbolInde
     }
 }
 
-#[allow(dead_code)] // Kinds and spans are for checks that read symbol content.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SymbolKind {
-    /// A class, struct, interface, record, enum, delegate or similar.
-    Type,
-    Method,
-    Constructor,
-    Property,
-    Field,
-    Event,
-    EnumMember,
-}
-
-#[allow(dead_code)] // Kinds and spans are for checks that read symbol content.
 #[derive(Debug)]
 pub struct Symbol {
     /// Every dotted path that names this symbol, such as `Svc.Submit` and
     /// `Shop.Orders.Svc.Submit`. Matched exactly and case-sensitively.
     pub paths: Vec<String>,
-    pub kind: SymbolKind,
     /// The whole declaration.
     pub span: Range<usize>,
     /// The declaration up to its body, or all of it when it has none.
     pub signature: Range<usize>,
-    /// The body (block, accessors or expression body), if any.
-    pub body: Option<Range<usize>>,
 }
 
-/// The symbols in one file, plus where its comments are.
+/// The symbols in one file, plus where its tokens are.
 #[derive(Debug, Default)]
 pub struct SymbolIndex {
     pub symbols: Vec<Symbol>,
-    /// Byte ranges of every comment, so content checks can skip them.
-    #[allow(dead_code)] // Read by checks that compare symbol content.
-    pub comments: Vec<Range<usize>>,
+    /// Byte ranges of every token that is not a comment, in source order.
+    /// Content comparisons use these, so whitespace, formatting and
+    /// comments never count.
+    pub tokens: Vec<Range<usize>>,
 }
 
 impl SymbolIndex {
@@ -88,5 +72,23 @@ impl SymbolIndex {
         self.symbols
             .iter()
             .filter(move |symbol| symbol.paths.iter().any(|p| p == path))
+    }
+
+    /// The tokens inside `range` of `source` (the indexed text), each as
+    /// `{byte length}:{text}` with line endings normalized to `\n`, so the
+    /// encoding is unambiguous and independent of CRLF or LF checkouts.
+    pub fn encode_tokens(&self, source: &str, range: Range<usize>) -> String {
+        let first = self.tokens.partition_point(|t| t.start < range.start);
+        let mut out = String::new();
+        for token in self.tokens[first..]
+            .iter()
+            .take_while(|t| t.end <= range.end)
+        {
+            let text = source[token.clone()]
+                .replace("\r\n", "\n")
+                .replace('\r', "\n");
+            out.push_str(&format!("{}:{text}", text.len()));
+        }
+        out
     }
 }
