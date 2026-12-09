@@ -47,30 +47,49 @@ impl Formatter {
     /// defaults. Nothing else is read: no user-level config, and no search
     /// from the working directory. Validation warnings go to stderr.
     pub fn load(boundary: &Path) -> anyhow::Result<Self> {
+        let (config, warnings) = load_config(boundary)?;
         let path = boundary.join(CONFIG_FILE);
-        let explicit = if path.is_file() {
-            let path = path
-                .to_str()
-                .ok_or_else(|| anyhow!("`{}` is not a UTF-8 path", path.display()))?;
-            Some(path.to_owned())
-        } else {
-            None
-        };
-        let invalid = || format!("invalid `{}`", path.display());
-        let sourced = SourcedConfig::load_with_discovery(explicit.as_deref(), None, true)
-            .with_context(invalid)?;
-        let (config, warnings) = sourced
-            .validate_into(default_registry())
-            .with_context(invalid)?;
         for warning in warnings {
-            eprintln!("warning: `{}`: {}", path.display(), warning.message);
+            eprintln!("warning: `{}`: {warning}", path.display());
         }
         Ok(Self {
             config,
             by_flavor: Vec::new(),
         })
     }
+}
 
+/// Whether `boundary` has a `.rumdl.toml`, and if so its validation warnings;
+/// an invalid one is an error. Prints nothing.
+pub fn check_config(boundary: &Path) -> anyhow::Result<Option<Vec<String>>> {
+    if !boundary.join(CONFIG_FILE).is_file() {
+        return Ok(None);
+    }
+    load_config(boundary).map(|(_, warnings)| Some(warnings))
+}
+
+/// `.rumdl.toml` in `boundary`, or rumdl's defaults, with any validation
+/// warnings.
+fn load_config(boundary: &Path) -> anyhow::Result<(Config, Vec<String>)> {
+    let path = boundary.join(CONFIG_FILE);
+    let explicit = if path.is_file() {
+        let path = path
+            .to_str()
+            .ok_or_else(|| anyhow!("`{}` is not a UTF-8 path", path.display()))?;
+        Some(path.to_owned())
+    } else {
+        None
+    };
+    let invalid = || format!("invalid `{}`", path.display());
+    let sourced = SourcedConfig::load_with_discovery(explicit.as_deref(), None, true)
+        .with_context(invalid)?;
+    let (config, warnings) = sourced
+        .validate_into(default_registry())
+        .with_context(invalid)?;
+    Ok((config, warnings.into_iter().map(|w| w.message).collect()))
+}
+
+impl Formatter {
     /// The formatted form of `source`, the content of the file at `path`.
     /// Per-file rumdl settings (`per-file-ignores`, `per-file-flavor`) apply.
     /// Front matter is kept exactly as written. Fails if rumdl's fixes do not

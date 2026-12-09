@@ -4,6 +4,7 @@ mod changed;
 mod check;
 mod config;
 mod discover;
+mod doctor;
 mod format;
 mod frontmatter;
 mod init;
@@ -151,13 +152,24 @@ enum Command {
         #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
         format: StatusFormat,
     },
+    /// Diagnose the docsin setup: git, repository, history, config,
+    /// templates, baseline, lock and rumdl
+    ///
+    /// Each check reports ok, warn or error with a hint. Read-only; exits 1
+    /// if any check reports an error, otherwise 0.
+    Doctor {
+        /// Output format
+        #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
+        format: StatusFormat,
+    },
 }
 
+/// Output format for `status` and `doctor`.
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum StatusFormat {
-    /// One line per count
+    /// Human-readable lines
     Human,
-    /// A JSON object
+    /// JSON
     Json,
 }
 
@@ -280,6 +292,23 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
                 .and_then(|()| stdout.flush())
                 .context("cannot write output")?;
             Ok(EXIT_CLEAN)
+        }
+        Command::Doctor { format } => {
+            let checks = doctor::run(&current_dir()?);
+            let report = match format {
+                StatusFormat::Human => doctor::human(&checks),
+                StatusFormat::Json => doctor::json(&checks),
+            };
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(report.as_bytes())
+                .and_then(|()| stdout.flush())
+                .context("cannot write output")?;
+            Ok(if doctor::failed(&checks) {
+                EXIT_FINDINGS
+            } else {
+                EXIT_CLEAN
+            })
         }
         Command::Init => {
             let report = init::run()?;

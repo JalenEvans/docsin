@@ -184,7 +184,7 @@ const REPOSITORY_OVERRIDES: [&str; 7] = [
 /// repository overrides from the environment are removed, optional locks
 /// are off, no filesystem monitor runs, and global excludes do not apply
 /// (like discovery, which ignores them too).
-fn git(root: &Path, args: &[&str], values: &[&str]) -> anyhow::Result<Output> {
+pub fn git(root: &Path, args: &[&str], values: &[&str]) -> anyhow::Result<Output> {
     let mut command = Command::new("git");
     for name in REPOSITORY_OVERRIDES {
         command.env_remove(name);
