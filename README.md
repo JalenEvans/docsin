@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="docsin logo" width="160">
+  </picture>
+</p>
+
 # docsin
 
 Deterministic documentation checks for your repo. docsin runs offline,
@@ -229,3 +236,8 @@ docsin repository must be public for other repositories to use them.
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
 at your option.
+
+The logo (a dachshund peeking from behind a page) is adapted from the CC0
+silhouette in "Dog Breeds Silhouettes" by Karen Arnold, vectorized by GDJ
+([Openclipart #333887](https://openclipart.org/detail/333887)), under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
