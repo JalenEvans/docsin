@@ -65,10 +65,37 @@ pub fn write(dir: &Path, findings: &[Finding]) -> anyhow::Result<()> {
 /// entry suppresses at most one finding; entries that match nothing are
 /// ignored.
 pub fn suppress(dir: &Path, findings: Vec<Finding>) -> anyhow::Result<Vec<Finding>> {
+    let Some(entries) = load(dir)? else {
+        return Ok(findings);
+    };
+    let mut remaining: HashMap<Entry, usize> = HashMap::new();
+    for entry in entries {
+        *remaining.entry(entry).or_default() += 1;
+    }
+    Ok(findings
+        .into_iter()
+        .filter(|finding| match remaining.get_mut(&Entry::of(finding)) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect())
+}
+
+/// The number of entries in the baseline in `dir`, or `None` without one.
+/// A malformed baseline is an error.
+pub fn entry_count(dir: &Path) -> anyhow::Result<Option<usize>> {
+    Ok(load(dir)?.map(|entries| entries.len()))
+}
+
+/// The baseline's entries in `dir`, or `None` without one.
+fn load(dir: &Path) -> anyhow::Result<Option<Vec<Entry>>> {
     let path = dir.join(FILE_NAME);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(findings),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err).with_context(|| format!("cannot read `{}`", path.display())),
     };
     let invalid = || format!("invalid `{}`", path.display());
@@ -82,18 +109,5 @@ pub fn suppress(dir: &Path, findings: Vec<Finding>) -> anyhow::Result<Vec<Findin
         );
     }
     let baseline: Baseline = serde_json::from_value(value).with_context(invalid)?;
-    let mut remaining: HashMap<Entry, usize> = HashMap::new();
-    for entry in baseline.findings {
-        *remaining.entry(entry).or_default() += 1;
-    }
-    Ok(findings
-        .into_iter()
-        .filter(|finding| match remaining.get_mut(&Entry::of(finding)) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                false
-            }
-            _ => true,
-        })
-        .collect())
+    Ok(Some(baseline.findings))
 }

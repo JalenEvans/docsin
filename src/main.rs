@@ -13,6 +13,7 @@ mod markdown;
 mod paths;
 mod report;
 mod slug;
+mod status;
 mod structure;
 mod templates;
 mod types;
@@ -137,6 +138,27 @@ enum Command {
     /// convention, the number of findings, and what to do next. An existing
     /// docsin.toml is never replaced.
     Init,
+    /// Summarize the docs: files, types, findings, baseline and code references
+    ///
+    /// Runs the same checks as `check` (including staleness and the baseline)
+    /// and reports counts instead of findings. Read-only; exits 0 unless a
+    /// tool error occurs.
+    Status {
+        #[command(flatten)]
+        inputs: Inputs,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
+        format: StatusFormat,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum StatusFormat {
+    /// One line per count
+    Human,
+    /// A JSON object
+    Json,
 }
 
 /// What to check; shared by `check` and `baseline`.
@@ -250,6 +272,15 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             Ok(EXIT_CLEAN)
         }
         Command::Fmt { inputs, check } => format_files(&inputs, check),
+        Command::Status { inputs, format } => {
+            let report = status::run(&inputs, format == StatusFormat::Json)?;
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(report.as_bytes())
+                .and_then(|()| stdout.flush())
+                .context("cannot write output")?;
+            Ok(EXIT_CLEAN)
+        }
         Command::Init => {
             let report = init::run()?;
             let mut stdout = std::io::stdout().lock();
