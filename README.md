@@ -30,13 +30,13 @@ your `PATH`.
 ### From source
 
 You need Rust 1.94 or newer and a C compiler (tree-sitter is built from
-source). Once docsin is published to crates.io:
+source). Install from crates.io:
 
 ```sh
 cargo install docsin --locked
 ```
 
-Until then, or to install the latest source, use Git:
+To install the latest source, use Git:
 
 ```sh
 cargo install --git https://github.com/JalenEvans/docsin --locked
@@ -361,8 +361,10 @@ Use `check --no-baseline` to see everything.
 
 ## Using docsin in CI
 
-Until docsin is published to crates.io, all of these build it from git. The
-docsin repository must be public for other repositories to use them.
+None of these install docsin from crates.io; each builds it from source. The
+GitHub Action builds from its pinned checkout of this repository (or from git
+at the `version` you set), the Azure template builds from git, and the
+pre-commit hooks build it as a Rust hook.
 
 - **GitHub Actions:** `uses: JalenEvans/docsin@<ref>` with an optional `args`
   input (default `check --format github`, split on whitespace) and an optional
@@ -378,7 +380,7 @@ docsin repository must be public for other repositories to use them.
 - uses: actions/checkout@v7
   with:
     fetch-depth: 0
-- uses: JalenEvans/docsin@v0.1.0
+- uses: JalenEvans/docsin@v0.2.0
   with:
     args: check --changed origin/main --format github
 ```

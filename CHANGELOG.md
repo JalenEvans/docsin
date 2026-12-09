@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - Built-in templates include `<!-- docsin: ... -->` suggestion prompts, which
@@ -56,5 +58,6 @@ First release.
 - CI integrations: a GitHub Action, an Azure Pipelines step template and
   pre-commit hooks.
 
-[Unreleased]: https://github.com/JalenEvans/docsin/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/JalenEvans/docsin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/JalenEvans/docsin/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JalenEvans/docsin/releases/tag/v0.1.0
