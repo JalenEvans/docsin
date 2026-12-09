@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to docsin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+follows [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+First release.
+
+### Added
+
+- `docsin check` reports broken relative links (`missing-target`) and broken
+  heading anchors (`missing-anchor`) in Markdown files.
+- `.gitignore` handling, `exclude` in `docsin.toml`, and `--exclude`.
+- Output formats: `human`, `json`, `github`, `azure` and `sarif`.
+- `docsin baseline` to record current findings so `check` suppresses them.
+- Doc templates selected by front matter `type:`, with built-in types
+  (tutorial, how-to, reference, explanation, readme, adr), project templates in
+  `.docsin/templates/`, and `docsin new` to create a doc from a template.
+- `docsin fmt` (rumdl 0.3.4) with `--check`, reading `.rumdl.toml`.
+- C# code references (`File.cs#Type.Member`, with `?body`), reported as
+  `missing-symbol` when the symbol is not found.
+- Opt-in staleness checking with `docsin accept` and `docsin.lock`
+  (`unlocked-reference`, `stale-reference`).
+- `docsin check --changed <REF>` to check only docs affected by changes since
+  the merge base.
+- Linux, macOS and Windows support.
+- CI integrations: a GitHub Action, an Azure Pipelines step template and
+  pre-commit hooks.
+
+[0.1.0]: https://github.com/JalenEvans/docsin/releases/tag/v0.1.0

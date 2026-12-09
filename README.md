@@ -16,16 +16,32 @@ that code changes. It also formats Markdown with [rumdl](https://github.com/rvbe
 
 ## Install
 
-docsin is not on crates.io yet. Install it from Git:
+Linux, macOS and Windows are supported.
+
+### Prebuilt binaries
+
+Download the archive for your platform from
+[GitHub Releases](https://github.com/JalenEvans/docsin/releases) (Linux
+x86_64 and aarch64, macOS x86_64 and arm64, Windows x86_64). Verify it against
+the SHA256 checksums file attached to the same release, then put `docsin` on
+your `PATH`.
+
+### From source
+
+You need Rust 1.94 or newer and a C compiler (tree-sitter is built from
+source). Once docsin is published to crates.io:
+
+```sh
+cargo install docsin --locked
+```
+
+Until then, or to install the latest source, use Git:
 
 ```sh
 cargo install --git https://github.com/JalenEvans/docsin --locked
 ```
 
 Or build from a checkout with `cargo build --release`.
-
-You need Rust 1.94 or newer and a C compiler (tree-sitter is built from
-source). Linux, macOS and Windows are supported.
 
 ## Quick start
 
@@ -231,6 +247,11 @@ docsin repository must be public for other repositories to use them.
   with:
     args: check --changed origin/main --format github
 ```
+
+## Contributing and changes
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to build and test docsin, and
+[CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## License
 
