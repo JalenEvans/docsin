@@ -963,3 +963,35 @@ fn project_template_overrides_the_architecture_builtin() {
         ],
     );
 }
+
+// --- generated files are already formatted ---
+
+#[test]
+fn every_builtin_new_output_passes_fmt_check() {
+    let cases: [(&str, &[&str]); 8] = [
+        ("tutorial", &["title=T"]),
+        ("how-to", &["goal=deploy"]),
+        ("reference", &["title=R"]),
+        ("explanation", &["title=E"]),
+        ("readme", &["name=n"]),
+        ("adr", &["number=1", "title=Use X"]),
+        ("architecture", &[]),
+        ("contributing", &[]),
+    ];
+    for (doc_type, sets) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = vec!["new", doc_type, "out.md"];
+        for set in sets {
+            args.extend(["--set", set]);
+        }
+        let (code, _, stderr) = docsin(dir.path(), &args);
+        assert_eq!(code, Some(0), "{doc_type}, stderr: {stderr}");
+        let (code, stdout, stderr) = docsin(dir.path(), &["fmt", "--check", "out.md"]);
+        let content = fs::read_to_string(dir.path().join("out.md")).unwrap();
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(0), ""),
+            "{doc_type} output is not formatted, stderr: {stderr}, content:\n{content}"
+        );
+    }
+}
