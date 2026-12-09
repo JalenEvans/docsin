@@ -46,6 +46,9 @@ enum Part {
     Text(String),
     /// A normalized path relative to the working directory.
     Path(PathBuf),
+    /// A path as in `Path`, quoted for a POSIX shell when needed, for use in
+    /// a suggested command.
+    ShellPath(PathBuf),
 }
 
 impl Message {
@@ -59,12 +62,18 @@ impl Message {
         self
     }
 
+    fn shell_path(mut self, path: PathBuf) -> Self {
+        self.0.push(Part::ShellPath(path));
+        self
+    }
+
     fn render(&self, path: impl Fn(&Path) -> String) -> String {
         self.0
             .iter()
             .map(|part| match part {
                 Part::Text(text) => text.clone(),
                 Part::Path(p) => path(p),
+                Part::ShellPath(p) => shell_quote(&path(p)),
             })
             .collect()
     }
@@ -371,7 +380,7 @@ impl Checker {
                         .text(format!("` is not in {}; review `", lock::FILE_NAME))
                         .path(file.to_path_buf())
                         .text("`, then run `docsin accept ")
-                        .path(file.to_path_buf())
+                        .shell_path(file.to_path_buf())
                         .text("`"),
                 )),
                 Some(accepted) if *accepted != reference.fingerprint => Some((
@@ -382,7 +391,7 @@ impl Checker {
                         .text("` changed since it was accepted; review `")
                         .path(file.to_path_buf())
                         .text("` against it, then run `docsin accept ")
-                        .path(file.to_path_buf())
+                        .shell_path(file.to_path_buf())
                         .text("`"),
                 )),
                 Some(_) => None,
@@ -424,6 +433,21 @@ impl Checker {
             self.slugs.insert(path.to_path_buf(), heading_slugs(&doc));
         }
         Ok(&self.slugs[path])
+    }
+}
+
+/// `text` as one POSIX shell word: unchanged when it only has characters
+/// from `[A-Za-z0-9._/-]`, otherwise in single quotes, with each `'` written
+/// as `'\''`.
+fn shell_quote(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
     }
 }
 

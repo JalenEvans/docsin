@@ -655,7 +655,11 @@ fn new_creates_parent_directories_relative_to_cwd() {
 fn new_refuses_to_overwrite_an_existing_file() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "g.md", "precious\n");
-    assert_tool_error(dir.path(), &["new", "how-to", "g.md"]);
+    let (code, stdout, stderr) = docsin(dir.path(), &["new", "how-to", "g.md"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert_eq!(stdout, "", "stdout must be empty on exit 2");
+    assert!(stderr.contains("already exists"), "{stderr}");
+    assert!(stderr.contains("g.md"), "{stderr}");
     assert_eq!(
         fs::read_to_string(dir.path().join("g.md")).unwrap(),
         "precious\n"

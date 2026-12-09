@@ -770,6 +770,77 @@ fn staleness_messages_name_the_doc_relative_to_the_working_directory() {
     );
 }
 
+/// A stale reference from `doc` (relative to the checked directory), whose
+/// accept command shows `quoted` for the path.
+fn stale_quoted(doc: &str, quoted: &str, target: &str) -> String {
+    format!(
+        "{doc}:1:1: stale-reference `Svc.M` in `{target}` changed since it was accepted; review `{doc}` against it, then run `docsin accept {quoted}`"
+    )
+}
+
+const CHANGED_METHOD: &str = "public long M(int x, string y) { return x; }";
+
+#[test]
+fn accept_command_quotes_a_doc_path_that_needs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Svc.cs", &class_with(METHOD));
+    write(dir.path(), "my docs/a b.md", "[l](../Svc.cs#Svc.M)\n");
+    write(dir.path(), "it's.md", "[l](Svc.cs#Svc.M)\n");
+    accept_ok(dir.path(), &[]);
+    write(dir.path(), "Svc.cs", &class_with(CHANGED_METHOD));
+    assert_check(
+        dir.path(),
+        &[
+            stale_quoted("it's.md", r"'it'\''s.md'", "Svc.cs"),
+            stale_quoted("my docs/a b.md", "'my docs/a b.md'", "Svc.cs"),
+        ],
+    );
+}
+
+#[test]
+fn accept_command_leaves_safe_paths_unquoted() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Svc.cs", &class_with(METHOD));
+    write(dir.path(), "docs/a-b_c.1.md", "[l](../Svc.cs#Svc.M)\n");
+    accept_ok(dir.path(), &[]);
+    write(dir.path(), "Svc.cs", &class_with(CHANGED_METHOD));
+    assert_check(
+        dir.path(),
+        &[stale_quoted("docs/a-b_c.1.md", "docs/a-b_c.1.md", "Svc.cs")],
+    );
+}
+
+#[test]
+fn unlocked_accept_command_quotes_a_doc_path_that_needs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Svc.cs", &class_with(METHOD));
+    write(dir.path(), "a.md", "[l](Svc.cs#Svc.M)\n");
+    accept_ok(dir.path(), &[]);
+    // The same symbol in a doc added after accept is unlocked.
+    write(dir.path(), "my docs/a b.md", "[l](../Svc.cs#Svc.M)\n");
+    let (code, stdout, _) = docsin(dir.path(), &["check"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stdout,
+        "my docs/a b.md:1:1: unlocked-reference `Svc.M` in `Svc.cs` is not in docsin.lock; review `my docs/a b.md`, then run `docsin accept 'my docs/a b.md'`\n"
+    );
+}
+
+#[test]
+fn baselined_staleness_with_a_quoted_path_is_suppressed_from_another_directory() {
+    let Some(repo) = git_repo() else { return };
+    write(repo.path(), "Svc.cs", &class_with(METHOD));
+    write(repo.path(), "my docs/a b.md", "[l](../Svc.cs#Svc.M)\n");
+    accept_ok(repo.path(), &[]);
+    write(repo.path(), "Svc.cs", &class_with(CHANGED_METHOD));
+    let docs = repo.path().join("my docs");
+    assert_check(&docs, &[stale_quoted("a b.md", "'a b.md'", "../Svc.cs")]);
+    let (code, stdout, stderr) = docsin(repo.path(), &["baseline"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
+    assert_check(repo.path(), &[]);
+    assert_check(&docs, &[]);
+}
+
 #[test]
 fn staleness_findings_appear_in_json_output_with_exit_1() {
     let dir = project(&class_with(METHOD), &["Svc.M"]);

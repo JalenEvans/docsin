@@ -455,8 +455,13 @@ fn new_doc(doc_type: &str, path: &Path, set: Vec<(String, String)>) -> anyhow::R
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create `{}`", parent.display()))?;
     }
-    atomic::create_new(path, content.as_bytes())
-        .with_context(|| format!("cannot create `{}`", path.display()))
+    atomic::create_new(path, content.as_bytes()).map_err(|err| match err.kind() {
+        std::io::ErrorKind::AlreadyExists => anyhow!(
+            "`{}` already exists; docsin new never replaces files",
+            path.display()
+        ),
+        _ => anyhow::Error::new(err).context(format!("cannot create `{}`", path.display())),
+    })
 }
 
 /// Parses a `--set` value of the form `key=value`.
