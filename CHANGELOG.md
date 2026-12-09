@@ -10,6 +10,8 @@ First release.
 
 ### Added
 
+- `docsin init` writes a starter `docsin.toml` and reports the files found,
+  conventional types, findings and next steps.
 - `docsin check` reports broken relative links (`missing-target`) and broken
   heading anchors (`missing-anchor`) in Markdown files.
 - `.gitignore` handling, `exclude` in `docsin.toml`, and `--exclude`.
@@ -26,9 +28,11 @@ First release.
 - C# code references (`File.cs#Type.Member`, with `?body`), reported as
   `missing-symbol` when the symbol is not found.
 - Opt-in staleness checking with `docsin accept` and `docsin.lock`
-  (`unlocked-reference`, `stale-reference`).
+  (`unlocked-reference`, `stale-reference`). Messages name the doc to review
+  and the exact `docsin accept <doc>` command.
 - `docsin check --changed <REF>` to check only docs affected by changes since
-  the merge base.
+  the merge base. A `docsin.lock` change selects only docs whose lock entries
+  changed.
 - Linux, macOS and Windows support.
 - CI integrations: a GitHub Action, an Azure Pipelines step template and
   pre-commit hooks.

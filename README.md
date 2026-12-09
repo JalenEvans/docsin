@@ -45,6 +45,27 @@ Or build from a checkout with `cargo build --release`.
 
 ## Usage
 
+Start with `docsin init`. It writes a commented `docsin.toml` at the repository
+root (never replacing an existing one), then reports the Markdown files found,
+the files typed by convention, the number of findings, and next steps. For
+example:
+
+```text
+Created docsin.toml
+Found 12 Markdown files
+Typed by convention:
+  CONTRIBUTING.md: contributing
+  README.md: readme
+3 findings
+
+Next steps:
+  docsin check      # see the findings
+  docsin baseline   # accept the current findings, then fix them over time
+  Run it in CI: https://github.com/JalenEvans/docsin#using-docsin-in-ci
+```
+
+Then:
+
 ```sh
 docsin check                # check every Markdown file under the current directory
 docsin fmt --check          # list files that formatting would change
@@ -59,6 +80,7 @@ you pass explicitly are always checked.
 
 | Command | What it does |
 | --- | --- |
+| `init` | Writes a starter `docsin.toml` (never replacing one) and reports what docsin finds. |
 | `check` | Reports findings in Markdown files. |
 | `fmt` | Formats Markdown with rumdl. `--check` writes nothing, lists the files that would change, and exits 1 if any. |
 | `new <TYPE> <PATH>` | Creates a doc from a template. Never replaces an existing file. |
@@ -132,7 +154,8 @@ docsin check --changed origin/main --format github
 
 It needs a git repository. In a shallow clone, fetch enough history to find the
 merge base (for example `fetch-depth: 0` in GitHub Actions). A link to a
-directory is not selected by changes inside that directory.
+directory is not selected by changes inside that directory. A change to
+`docsin.lock` selects only the docs whose lock entries changed.
 
 ## Configuration
 
@@ -174,6 +197,9 @@ Heading markers adjust a template:
   `paragraph`, `ordered-list`, `unordered-list`, `code-block` or `table`.
 - `{{name}}` in a heading matches one or more characters. `docsin new` fills
   it from `--set name=value`, and leaves unset placeholders as written.
+
+`docsin new` writes built-in templates already formatted. Project templates
+are written as authored, so format them like any Markdown.
 
 A document that starts with a `---` rule is treated as front matter. If the
 front matter is never closed, docsin runs no structure checks on that doc.
@@ -235,7 +261,10 @@ Staleness checking is opt-in. Run `docsin accept` to fingerprint every
 resolvable reference in the selected docs into `docsin.lock` at the
 repository root. Once that file exists, `check` reports references whose code
 changed (`stale-reference`) and references that were never accepted
-(`unlocked-reference`). Re-run `docsin accept` after reviewing the doc.
+(`unlocked-reference`). Each message names the doc to review and the exact
+`docsin accept <doc>` command to run afterwards. A path that needs quoting is
+single-quoted, for POSIX shells and PowerShell. Review the doc against the
+code before accepting.
 With paths, `accept` replaces only those docs' entries and keeps the rest.
 With no paths, it also drops entries for docs that no longer exist.
 
@@ -283,6 +312,23 @@ docsin repository must be public for other repositories to use them.
   with:
     args: check --changed origin/main --format github
 ```
+
+## Using docsin with AI agents
+
+docsin's output is deterministic and machine-readable, so agents can use it
+as a gate. Consider adding these lines to your repo's `AGENTS.md` or
+`CLAUDE.md`:
+
+- After editing docs or code they reference, run
+  `docsin check --changed <base> --format json`. Parse each finding's `path`,
+  `line`, `column`, `rule` and `message`. Exit code 0 means clean, 1 means
+  findings, and 2 means a tool error.
+- For `stale-reference` and `unlocked-reference` findings, re-read the
+  referenced code and update the doc text first. Only then run
+  `docsin accept <doc>`. Never accept blindly.
+- To create docs, run `docsin new <type> <path> --set key=value`. It is
+  non-interactive.
+- Before handing back, run `docsin fmt`, then `docsin check`.
 
 ## Contributing and changes
 
